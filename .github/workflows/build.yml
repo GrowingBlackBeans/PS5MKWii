@@ -36,13 +36,14 @@ jobs:
           submodules: true
       - name: Build the container
         run: docker build -t ps5mkwii-build docker
-      - name: Build apps
+      - name: Build apps (boilerplate route)
         run: |
-          for app in apps/*/; do
-            name=$(basename "$app")
-            docker run --rm -v "$PWD":/src -v ps5mkwii-cache:/cache -w /src ps5mkwii-build \
-              bash -lc "scripts/build_app.sh $name"
-          done
+          docker run --rm -v "$PWD":/src -v ps5mkwii-cache:/cache -w /src ps5mkwii-build \
+            bash -lc "scripts/build_app.sh hello"
+      - name: Build RADV and the spikes (full route)
+        run: |
+          docker run --rm -v "$PWD":/src -v ps5mkwii-cache:/cache -w /src ps5mkwii-build bash -lc \
+            "scripts/setup_vulkan.sh && for s in mem threads vulkan; do scripts/build_full.sh spikes/\$s || exit 1; done"
       - uses: actions/upload-artifact@v4
         with:
           name: apps

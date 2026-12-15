@@ -1,0 +1,6 @@
+# WiiCompiled's vendored libco (amd64 backend), compiled unmodified by src/libco_unit.c
+runtime/third_party/libco/libco.c
+runtime/third_party/libco/libco.h
+runtime/third_party/libco/amd64.c
+runtime/third_party/libco/settings.h
+runtime/third_party/libco/valgrind.h

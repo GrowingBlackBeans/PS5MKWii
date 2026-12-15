@@ -12,6 +12,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         dotnet-sdk-8.0 \
     && rm -rf /var/lib/apt/lists/*
 
+# RADV (mihawk-99's PS5 Mesa): meson cross build, plus Mesa's host-side OpenCL C tools (mesa_clc, vtn_bindgen2),
+# which need LLVM/Clang 18, libclc and the SPIR-V translator. Meson comes from pip: Mesa 26 needs a newer one than
+# Ubuntu 24.04 ships.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        llvm-18-dev libclang-18-dev libclang-cpp18-dev libclc-18-dev libllvmspirvlib-18-dev llvm-spirv-18 \
+        libpolly-18-dev spirv-tools glslang-tools bison flex python3-mako python3-yaml python3-ply python3-packaging \
+        libzstd-dev zlib1g-dev libexpat1-dev libelf-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --break-system-packages --no-cache-dir meson==1.7.2 \
+    && for t in clang clang++ ld.lld llvm-ar llvm-ranlib llvm-strip llvm-nm llvm-objcopy llvm-config clang-format clang-tidy; do \
+           ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done \
+    && ln -sf /usr/bin/clang-18 /usr/local/bin/cc && ln -sf /usr/bin/clang++-18 /usr/local/bin/c++
+
 # ccache and the boilerplate's dependency cache live in the named volume mounted at /cache.
 ENV CCACHE_DIR=/cache/ccache \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
