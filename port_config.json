@@ -1,0 +1,40 @@
+{
+  "slug": "ps5mkwii",
+  "app_name": "PS5MKWii",
+  "title_id": null,
+  "title_id_note": "Pick before the first package. Avoid PPSA992xx, which Cloudiny's ports use.",
+  "env_prefix": "PS5MKWII_",
+  "c_prefix": "mkw_ps5",
+  "upstream": {
+    "name": "wiicompiled",
+    "repo": "https://github.com/patchzyy/wiicompiled",
+    "commit": "e91045b399c1bffae8f5859ef7eb747c254d95da",
+    "path": "third_party/wiicompiled",
+    "pinned_on": "2026-12-15"
+  },
+  "regions": {
+    "RMCP01": "PAL, upstream's native target",
+    "RMCE01": "NTSC-U, through upstream's region address map",
+    "RMCJ01": "NTSC-J, through upstream's region address map"
+  },
+  "target": {
+    "triple": "x86_64-sie-ps5",
+    "march": "znver2",
+    "toolchain": "own, built from public sources (see docs/ARCHITECTURE.md)"
+  },
+  "renderer": {
+    "path": "vulkan-direct",
+    "vulkan": "RADV on PS5 (mihawk-99)",
+    "aurora_attach": "undecided: A = WebGPU-subset layer on Vulkan (try first), B = rewrite aurora GPU code",
+    "shader_ir": "WGSL from aurora, to SPIR-V"
+  },
+  "scope_v1": ["offline single player", "local split-screen"],
+  "later": ["Retro-WFC online", "Retro Rewind"],
+  "console_storage": {
+    "game_image": "/app0 (read-only .ffpkg)",
+    "writable_root_candidates": ["/data", "/mnt/ext1", "/mnt/ext0", "/mnt/usb0"],
+    "writable_dir": "<root>/ps5mkwii/",
+    "per_user": ["saves", "nand"],
+    "shared": ["settings", "logs", "pipeline-cache"]
+  }
+}

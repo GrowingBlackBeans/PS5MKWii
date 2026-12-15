@@ -1,0 +1,43 @@
+# Local only
+sessions/
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build output (contains translated game code: never commit)
+build/
+out/
+generated/
+*.ffpkg
+eboot.bin
+*.self
+*.elf
+*.prx
+*.pack
+
+# Game files of any kind (also refused by tools/verify_clean.py)
+*.iso
+*.wbfs
+*.rvz
+*.wia
+*.gcz
+*.ciso
+*.nkit*
+*.bca
+*.dol
+*.rel
+*.szs
+*.brres
+*.brstm
+*.brsar
+*.thp
+*.kmp
+*.kcl
+*.tpl
+*.bmg
+*.rkg
+rksys.dat
+*-dumpinfo.txt
+dvd_root/
+disc/
