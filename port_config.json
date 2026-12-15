@@ -1,8 +1,8 @@
 {
   "slug": "ps5mkwii",
   "app_name": "PS5MKWii",
-  "title_id": null,
-  "title_id_note": "Pick before the first package. Avoid PPSA992xx, which Cloudiny's ports use.",
+  "title_id": "PPSA98630",
+  "title_id_note": "Provisional (15 Dec 2026). Chosen clear of PPSA992xx (Cloudiny), PPSA98515 (EglantinePS5) and PPSA99999 (boilerplate default).",
   "env_prefix": "PS5MKWII_",
   "c_prefix": "mkw_ps5",
   "upstream": {
@@ -20,7 +20,26 @@
   "target": {
     "triple": "x86_64-sie-ps5",
     "march": "znver2",
-    "toolchain": "own, built from public sources (see docs/ARCHITECTURE.md)"
+    "toolchain": {
+      "container": "docker/Dockerfile (Ubuntu 24.04 by digest, clang-18, lld-18, .NET 8)",
+      "app_pipeline": {
+        "repo": "https://github.com/drakmor/ps5-native-app-boilerplate",
+        "commit": "dd44bbdc75437332ed22e3ba95126733419ef25a",
+        "path": "third_party/ps5-native-app-boilerplate"
+      },
+      "payload_sdk": {
+        "version": "v0.42",
+        "sha256": "8cfbc7cd5811e719eb4f0c47eea668d3dc7b40bc8ab11c4a5031d40c23ec02da",
+        "fetched_by": "the boilerplate"
+      },
+      "libc_prx": "clean-room shim, rebuilt from source and checked against runtime/libc.prx.sha256",
+      "vulkan_later": {
+        "PS5_Vulkan": "https://github.com/mihawk-99/PS5_Vulkan",
+        "PS5_Mesa": "https://github.com/mihawk-99/PS5_Mesa",
+        "PS5_PayloadSDK": "https://github.com/mihawk-99/PS5_PayloadSDK",
+        "note": "pin in Phase 1 (Spike 2)"
+      }
+    }
   },
   "renderer": {
     "path": "vulkan-direct",
@@ -28,13 +47,31 @@
     "aurora_attach": "undecided: A = WebGPU-subset layer on Vulkan (try first), B = rewrite aurora GPU code",
     "shader_ir": "WGSL from aurora, to SPIR-V"
   },
-  "scope_v1": ["offline single player", "local split-screen"],
-  "later": ["Retro-WFC online", "Retro Rewind"],
+  "scope_v1": [
+    "offline single player",
+    "local split-screen"
+  ],
+  "later": [
+    "Retro-WFC online",
+    "Retro Rewind"
+  ],
   "console_storage": {
     "game_image": "/app0 (read-only .ffpkg)",
-    "writable_root_candidates": ["/data", "/mnt/ext1", "/mnt/ext0", "/mnt/usb0"],
+    "writable_root_candidates": [
+      "/data",
+      "/mnt/ext1",
+      "/mnt/ext0",
+      "/mnt/usb0"
+    ],
     "writable_dir": "<root>/ps5mkwii/",
-    "per_user": ["saves", "nand"],
-    "shared": ["settings", "logs", "pipeline-cache"]
+    "per_user": [
+      "saves",
+      "nand"
+    ],
+    "shared": [
+      "settings",
+      "logs",
+      "pipeline-cache"
+    ]
   }
 }

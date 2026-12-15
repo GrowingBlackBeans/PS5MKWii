@@ -1,0 +1,50 @@
+# Builds every app under apps/ in the same container as local builds, and runs the hygiene check and tests.
+# Nothing from a game is ever available here: this proves the toolchain, link gate and packaging only.
+name: build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: No game files in the tree or history
+        run: |
+          git fetch --unshallow || true
+          python3 -I tools/verify_clean.py
+          python3 -I tools/verify_clean.py --history
+      - name: Hygiene tests
+        run: |
+          python3 -m pip install --quiet pytest
+          python3 -m pytest -q tests
+
+  apps:
+    runs-on: ubuntu-24.04
+    needs: hygiene
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Build the container
+        run: docker build -t ps5mkwii-build docker
+      - name: Build apps
+        run: |
+          for app in apps/*/; do
+            name=$(basename "$app")
+            docker run --rm -v "$PWD":/src -v ps5mkwii-cache:/cache -w /src ps5mkwii-build \
+              bash -lc "scripts/build_app.sh $name"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps
+          path: build/out/
+          if-no-files-found: error

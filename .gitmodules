@@ -1,3 +1,6 @@
 [submodule "third_party/wiicompiled"]
 	path = third_party/wiicompiled
 	url = https://github.com/patchzyy/wiicompiled
+[submodule "third_party/ps5-native-app-boilerplate"]
+	path = third_party/ps5-native-app-boilerplate
+	url = https://github.com/drakmor/ps5-native-app-boilerplate
