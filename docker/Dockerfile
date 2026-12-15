@@ -25,6 +25,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
            ln -sf /usr/bin/$t-18 /usr/local/bin/$t; done \
     && ln -sf /usr/bin/clang-18 /usr/local/bin/cc && ln -sf /usr/bin/clang++-18 /usr/local/bin/c++
 
+# Host Vulkan for checking pipelines before the console: Mesa's software driver (lavapipe), the loader and Khronos
+# validation layers.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        mesa-vulkan-drivers libvulkan-dev vulkan-validationlayers vulkan-tools \
+    && rm -rf /var/lib/apt/lists/*
+
 # ccache and the boilerplate's dependency cache live in the named volume mounted at /cache.
 ENV CCACHE_DIR=/cache/ccache \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \

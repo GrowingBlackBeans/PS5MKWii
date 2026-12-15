@@ -41,3 +41,6 @@ rksys.dat
 *-dumpinfo.txt
 dvd_root/
 disc/
+
+# Generated shaders (scripts/aurora_shaders.sh)
+spikes/vulkan/aurora/

@@ -8,8 +8,14 @@
  * vk_icdGetInstanceProcAddr.
  *
  * PASS on the console = the triangle turns smoothly. Every step and, every 10 s, the frame rate go to klog and to
- * /app0/spike-vulkan.txt (fetch it over FTP). Part B (one aurora shader, WGSL -> SPIR-V) comes once a WGSL compiler
- * is in the toolchain.
+ * /app0/spike-vulkan.txt (fetch it over FTP).
+ *
+ * Part B (when built after scripts/aurora_shaders.sh): before the triangle, build one graphics pipeline from each real
+ * aurora GX shader (aurora's own WGSL, compiled by Tint to SPIR-V on the build machine), with the resource layout Tint
+ * reports, and log how long the driver took to compile each. These are the shaders every Mario Kart Wii draw uses.
+ *
+ * Part C (when built with the `tint` marker): compile the same aurora WGSL on the console with Tint built for the
+ * PS5, as aurora will while the game runs, time it, and check the SPIR-V is word for word the build machine's.
  */
 
 #define VK_NO_PROTOTYPES
@@ -22,9 +28,17 @@
 #include <cstring>
 #include <ctime>
 #include <unistd.h>
+#include <string>
 #include <vector>
 
 #include "shaders.h" // shader_triangle_vert, shader_triangle_frag (SPIR-V, from shaders/)
+#if __has_include("aurora_shaders.h")
+#include "aurora_shaders.h" // part B: real aurora GX shaders as SPIR-V (scripts/aurora_shaders.sh, not committed)
+#define SPIKE_PART_B 1
+#endif
+#if SPIKE_TINT && SPIKE_PART_B
+#include "tint_compile.hpp" // part C: Tint compiled for the PS5 (scripts/setup_tint.sh ps5)
+#endif
 
 extern "C"
 {
@@ -73,7 +87,7 @@ void report(const char *fmt, ...)
     X(CreateGraphicsPipelines) X(CreateCommandPool) X(AllocateCommandBuffers) X(BeginCommandBuffer)                     \
     X(EndCommandBuffer) X(ResetCommandBuffer) X(CmdBeginRenderPass) X(CmdEndRenderPass) X(CmdBindPipeline)              \
     X(CmdDraw) X(CmdPushConstants) X(CmdSetViewport) X(CmdSetScissor) X(QueueSubmit) X(CreateSemaphore)                 \
-    X(CreateFence) X(WaitForFences) X(ResetFences)
+    X(CreateFence) X(WaitForFences) X(ResetFences) X(CreateDescriptorSetLayout) X(DestroyPipeline)
 #define DECLARE(name) PFN_vk##name vk##name = nullptr;
 VK_FUNCS(DECLARE)
 DEV_FUNCS(DECLARE)
@@ -320,6 +334,141 @@ int main()
     if ((r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipe_info, nullptr, &pipeline)) != VK_SUCCESS)
         stop("vkCreateGraphicsPipelines", r);
     report("PASS pipeline built in %.1f ms (shader compile on the console)", (seconds() - t_compile) * 1000.0);
+
+#if SPIKE_PART_B
+    // Part B: a pipeline from each aurora GX shader. aurora pulls vertices from a storage buffer itself, so there is
+    // no vertex input state; its 64-byte per-draw "immediates" are Vulkan push constants after Tint.
+    unsigned b_pass = 0;
+    for (uint32_t s = 0; s < aurora_shader_count; ++s)
+    {
+        const AuroraShader &sh = aurora_shaders[s];
+        const double t0 = seconds();
+        VkShaderModule av = module(device, sh.vert, sh.vert_bytes);
+        VkShaderModule af = module(device, sh.frag, sh.frag_bytes);
+        uint32_t max_set = 0;
+        for (uint32_t i = 0; i < sh.binding_count; ++i)
+            max_set = sh.bindings[i].set > max_set ? sh.bindings[i].set : max_set;
+        VkDescriptorSetLayout set_layouts[4] = {};
+        for (uint32_t set = 0; set <= max_set && set < 4; ++set)
+        {
+            VkDescriptorSetLayoutBinding entries[8]{};
+            uint32_t n = 0;
+            for (uint32_t i = 0; i < sh.binding_count && n < 8; ++i)
+                if (sh.bindings[i].set == set)
+                    entries[n++] = {sh.bindings[i].binding, sh.bindings[i].type, 1, sh.bindings[i].stages, nullptr};
+            VkDescriptorSetLayoutCreateInfo dsl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+            dsl.bindingCount = n;
+            dsl.pBindings = entries;
+            if ((r = vkCreateDescriptorSetLayout(device, &dsl, nullptr, &set_layouts[set])) != VK_SUCCESS)
+                stop("part B vkCreateDescriptorSetLayout", r);
+        }
+        VkPushConstantRange apush{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sh.push_constant_bytes};
+        VkPipelineLayoutCreateInfo apl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        apl.setLayoutCount = max_set + 1;
+        apl.pSetLayouts = set_layouts;
+        apl.pushConstantRangeCount = sh.push_constant_bytes ? 1 : 0;
+        apl.pPushConstantRanges = &apush;
+        VkPipelineLayout alayout = VK_NULL_HANDLE;
+        if ((r = vkCreatePipelineLayout(device, &apl, nullptr, &alayout)) != VK_SUCCESS)
+            stop("part B vkCreatePipelineLayout", r);
+
+        // A render pass with as many colour targets as the shader writes (aurora's normal target is the second)
+        VkAttachmentDescription atts[2]{};
+        VkAttachmentReference refs[2]{};
+        for (uint32_t a = 0; a < sh.color_outputs && a < 2; ++a)
+        {
+            atts[a] = color;
+            atts[a].format = a == 0 ? format.format : VK_FORMAT_R8G8B8A8_UNORM;
+            atts[a].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            refs[a] = {a, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        }
+        VkSubpassDescription asub{};
+        asub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        asub.colorAttachmentCount = sh.color_outputs;
+        asub.pColorAttachments = refs;
+        VkRenderPassCreateInfo arp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        arp.attachmentCount = sh.color_outputs;
+        arp.pAttachments = atts;
+        arp.subpassCount = 1;
+        arp.pSubpasses = &asub;
+        VkRenderPass apass = VK_NULL_HANDLE;
+        if ((r = vkCreateRenderPass(device, &arp, nullptr, &apass)) != VK_SUCCESS)
+            stop("part B vkCreateRenderPass", r);
+
+        VkPipelineShaderStageCreateInfo astages[2]{};
+        astages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, av,
+                      sh.vert_entry, nullptr};
+        astages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, af,
+                      sh.frag_entry, nullptr};
+        VkPipelineColorBlendAttachmentState ablend[2] = {blend_attachment, blend_attachment};
+        VkPipelineColorBlendStateCreateInfo ab = blend;
+        ab.attachmentCount = sh.color_outputs;
+        ab.pAttachments = ablend;
+        VkGraphicsPipelineCreateInfo api = pipe_info;
+        api.pStages = astages;
+        api.pColorBlendState = &ab;
+        api.layout = alayout;
+        api.renderPass = apass;
+        VkPipeline apipe = VK_NULL_HANDLE;
+        r = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &api, nullptr, &apipe);
+        const double ms = (seconds() - t0) * 1000.0;
+        if (r == VK_SUCCESS)
+        {
+            ++b_pass;
+            report("PASS part B %s: pipeline in %.1f ms (%u bindings, %u colour targets)", sh.name, ms,
+                   sh.binding_count, sh.color_outputs);
+            vkDestroyPipeline(device, apipe, nullptr);
+        }
+        else
+            report("FAIL part B %s: vkCreateGraphicsPipelines VkResult %d", sh.name, static_cast<int>(r));
+    }
+    report("%s part B: %u of %u aurora shaders built", b_pass == aurora_shader_count ? "PASS" : "FAIL", b_pass,
+           aurora_shader_count);
+#else
+    report("part B not built in (run scripts/aurora_shaders.sh before building)");
+#endif
+
+#if SPIKE_TINT && SPIKE_PART_B
+    // Part C: aurora's WGSL compiled on the console by Tint, compared with the build machine's SPIR-V
+    {
+        const double ti = seconds();
+        mkw::tint_compile::initialize();
+        report("part C: Tint initialised in %.1f ms", (seconds() - ti) * 1000.0);
+        unsigned c_same = 0;
+        for (uint32_t s = 0; s < aurora_shader_count; ++s)
+        {
+            const AuroraShader &sh = aurora_shaders[s];
+            const struct
+            {
+                const char *entry;
+                const uint32_t *expected;
+                size_t bytes;
+            } eps[2] = {{sh.vert_entry, sh.vert, sh.vert_bytes}, {sh.frag_entry, sh.frag, sh.frag_bytes}};
+            bool same = true;
+            double ms = 0;
+            for (const auto &ep : eps)
+            {
+                std::vector<uint32_t> words;
+                std::string error;
+                const double t0 = seconds();
+                const bool ok = mkw::tint_compile::wgsl_to_spirv(sh.wgsl, ep.entry, words, error);
+                ms += (seconds() - t0) * 1000.0;
+                if (!ok)
+                {
+                    report("FAIL part C %s %s: %s", sh.name, ep.entry, error.c_str());
+                    same = false;
+                    continue;
+                }
+                same = same && words.size() * 4 == ep.bytes && std::memcmp(words.data(), ep.expected, ep.bytes) == 0;
+            }
+            c_same += same;
+            report("%s part C %s: compiled on the console in %.1f ms, %s", same ? "PASS" : "FAIL", sh.name, ms,
+                   same ? "identical to the build machine" : "DIFFERENT from the build machine");
+        }
+        report("%s part C: %u of %u aurora shaders compiled on the console and identical", c_same == aurora_shader_count ? "PASS" : "FAIL",
+               c_same, aurora_shader_count);
+    }
+#endif
 
     // Frame loop
     VkCommandPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};

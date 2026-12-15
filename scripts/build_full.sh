@@ -51,6 +51,22 @@ vulkan=false; [[ -f /src/$dir/vulkan ]] && vulkan=true
 cc() { PS5_PAYLOAD_SDK="$sdk_root" USE_CCACHE=1 sh "$pv/tooling/prospero-clang18" "$@"; }
 includes=(-I "$work/src" -I "$work/upstream" -I "$work/gen")
 $vulkan && includes+=(-I "$pv/.deps/native/radv-release/include")
+# Generated, git-ignored inputs an app may have (Spike 2's aurora shaders, from scripts/aurora_shaders.sh)
+[[ -d /src/$dir/aurora ]] && includes+=(-I "/src/$dir/aurora")
+# Apps with a `tint` marker compile WGSL on the console: ps5/tint_compile.cpp and Tint's PS5 libraries
+# (scripts/setup_tint.sh ps5). The definitions are the ones Tint's own build uses.
+tint=false; [[ -f /src/$dir/tint ]] && tint=true
+tint_libs=()
+if $tint; then
+    [[ -f /cache/build/tint-ps5/src/tint/libtint_api.a ]] || { echo "run scripts/setup_tint.sh ps5 first" >&2; exit 2; }
+    includes+=(-I /cache/deps/dawn -I /cache/deps/dawn/include -I /src/ps5 -DSPIKE_TINT=1
+        -DNDEBUG -DTINT_BUILD_GLSL_VALIDATOR=0 -DTINT_BUILD_GLSL_WRITER=0 -DTINT_BUILD_HLSL_WRITER=0
+        -DTINT_BUILD_IR_BINARY=0 -DTINT_BUILD_IS_LINUX=1 -DTINT_BUILD_IS_MAC=0 -DTINT_BUILD_IS_WIN=0
+        -DTINT_BUILD_MSL_WRITER=0 -DTINT_BUILD_NULL_WRITER=0 -DTINT_BUILD_SPV_READER=0 -DTINT_BUILD_SPV_WRITER=1
+        -DTINT_BUILD_TINTD=0 -DTINT_BUILD_WGSL_READER=1 -DTINT_BUILD_WGSL_WRITER=1)
+    cp /src/ps5/tint_compile.cpp "$work/src/"
+    mapfile -t tint_libs < <(find /cache/build/tint-ps5 -name '*.a' | sort)
+fi
 
 if $vulkan && compgen -G "/src/$dir/shaders/*" > /dev/null; then
     : > "$work/gen/shaders.h"
@@ -137,6 +153,7 @@ fi
 "$sdk_root/bin/prospero-lld" "${radv_linker_script[@]}" --eh-frame-hdr --no-dynamic-linker "${radv_link_flags[@]}" \
     --version-script "$native/app-symbols.map" --exclude-libs=ALL -e _start -o "$work/llvm-pie.elf" \
     "$work/obj/app_crt.o" "$work/obj/app_cpp_runtime.o" "${objects[@]}" "${stub_inputs[@]}" \
+    ${tint_libs[@]+--start-group "${tint_libs[@]}" --end-group} \
     "${inputs[@]}" --as-needed "$sdk_root"/target/lib/*.so
 "$tool" link --in "$work/llvm-pie.elf" --out "$work/eboot.elf" --stub-dir "$sdk_root/target/lib" "${stub_args[@]}" \
     --module-sdk "$module_sdk" --companion-sdk "$companion_sdk" --file-name eboot.elf

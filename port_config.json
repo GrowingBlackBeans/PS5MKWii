@@ -56,7 +56,13 @@
     "path": "vulkan-direct",
     "vulkan": "RADV on PS5 (mihawk-99)",
     "aurora_attach": "undecided: A = WebGPU-subset layer on Vulkan (try first), B = rewrite aurora GPU code",
-    "shader_ir": "WGSL from aurora, to SPIR-V"
+    "shader_ir": "WGSL from aurora, to SPIR-V",
+    "tint": {
+      "dawn_commit": "1155e0ed531126f33a1279afa029349651ca1c93",
+      "why": "the commit encounter/dawn v20260807.225922 (aurora's pinned Dawn) was built from",
+      "built_by": "scripts/setup_tint.sh"
+    },
+    "aurora_commit": "4613fc6fec199062ff9d0e53000a9b02e7b015e1"
   },
   "scope_v1": [
     "offline single player",
