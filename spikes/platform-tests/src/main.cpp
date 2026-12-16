@@ -35,6 +35,7 @@
 #include <pthread.h>
 #include <set>
 #include <string>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -221,8 +222,50 @@ void probe_platform() noexcept
     });
     unlink(a.c_str());
     unlink(b.c_str());
-    // The hard-link probe runs last, after every test: on 16 Dec (run 08) both launches ended right after the rename
-    // probes, where link() was next. WiiCompiled publishes files with link() (host_file.h, nand_settings.h, nand_api.cpp).
+    // No hard-link probe: run 09 (16 Dec) confirmed link() ends the app. WiiCompiled uses it in host_file.h,
+    // nand_settings.h and nand_api.cpp; an exclusive create is the candidate replacement.
+    try_probe("open_exclusive_create", [&] {
+        const int g = open(a.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (g >= 0)
+            close(g);
+        const int again = open(a.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        const bool refused = again < 0 && errno == EEXIST;
+        if (again >= 0)
+            close(again);
+        return g >= 0 && refused;
+    });
+    unlink(a.c_str());
+    // WiiCompiled's safe save opens its temporary file with fopen(..., "wbx"): C11's exclusive mode.
+    try_probe("fopen_wbx_new_file", [&] {
+        FILE *x = std::fopen(a.c_str(), "wbx");
+        if (x != nullptr)
+            std::fclose(x);
+        return x != nullptr;
+    });
+    try_probe("fopen_wbx_existing_gives_EEXIST", [&] {
+        FILE *x = std::fopen(a.c_str(), "wbx");
+        if (x != nullptr)
+            std::fclose(x);
+        return x == nullptr && errno == EEXIST;
+    });
+    unlink(a.c_str());
+    // The save check (nand_save_probe.h) asks about a file whose folders do not exist yet.
+    {
+        const std::string missing = std::string(dir) + "/no-such-folder/deeper/file.dat";
+        struct stat st{};
+        errno = 0;
+        const int r = lstat(missing.c_str(), &st);
+        record("PROBE lstat_missing_nested result %d errno %d %s\n", r, errno, std::strerror(errno));
+        std::error_code sec;
+        const auto status = std::filesystem::symlink_status(missing, sec);
+        record("PROBE symlink_status_missing_nested type %d error %d %s exists %d\n", static_cast<int>(status.type()),
+               sec.value(), sec.message().c_str(), std::filesystem::exists(status) ? 1 : 0);
+        const std::string missing_file = std::string(dir) + "/no-such-file.dat";
+        std::error_code fec;
+        const auto fstatus = std::filesystem::symlink_status(missing_file, fec);
+        record("PROBE symlink_status_missing_file type %d error %d %s\n", static_cast<int>(fstatus.type()),
+               fec.value(), fec.message().c_str());
+    }
 
     int listener = -1;
     sockaddr_in address{};
@@ -244,37 +287,34 @@ void probe_platform() noexcept
         {
             try_probe("tcp_listen", [&] { return listen(listener, 1) == 0; });
             getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length);
+            int peer = -1;
             try_probe("tcp_connect_loopback", [&] {
-                const int peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-                const bool ok = peer >= 0 && connect(peer, reinterpret_cast<sockaddr *>(&address), length) == 0;
-                if (peer >= 0)
-                    close(peer);
-                return ok;
+                peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+                return peer >= 0 && connect(peer, reinterpret_cast<sockaddr *>(&address), length) == 0;
             });
+            // network_receive fails at "accept failed": accept, then switch the accepted socket to non-blocking.
+            int accepted = -1;
+            try_probe("tcp_accept", [&] {
+                accepted = accept(listener, nullptr, nullptr);
+                return accepted >= 0;
+            });
+            if (accepted >= 0)
+            {
+                try_probe("fcntl_nonblock_accepted", [&] {
+                    const int flags = fcntl(accepted, F_GETFL, 0);
+                    return flags >= 0 && fcntl(accepted, F_SETFL, flags | O_NONBLOCK) == 0;
+                });
+                try_probe("ioctl_fionbio_accepted", [&] {
+                    int on = 1;
+                    return ioctl(accepted, FIONBIO, &on) == 0;
+                });
+                close(accepted);
+            }
+            if (peer >= 0)
+                close(peer);
         }
         close(listener);
     }
-}
-
-// Last, after the tests: does link() work, fail, or end the app? (A TRY with no PROBE line means it ended the app.)
-void probe_hard_link() noexcept
-{
-    const std::string a = "/app0/platform-tests-tmp/link-a", l = "/app0/platform-tests-tmp/link-b";
-    unlink(a.c_str());
-    unlink(l.c_str());
-    const int f = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (f >= 0)
-        close(f);
-    try_probe("hard_link", [&] { return link(a.c_str(), l.c_str()) == 0; });
-    // What WiiCompiled could use instead to publish without replacing: an exclusive create.
-    try_probe("exclusive_create", [&] {
-        const int g = open(l.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-        if (g >= 0)
-            close(g);
-        return g >= 0 || errno == EEXIST;
-    });
-    unlink(a.c_str());
-    unlink(l.c_str());
 }
 
 void *run_all(void *) noexcept
@@ -352,7 +392,6 @@ void *run_all(void *) noexcept
         else
             record("FAIL %s exit code %d\n", t.name, code);
     }
-    probe_hard_link();
     record(relaunch.load() ? "RELAUNCH the app to run the rest\n" : "DONE all\n");
     finished.store(true);
     return nullptr;
