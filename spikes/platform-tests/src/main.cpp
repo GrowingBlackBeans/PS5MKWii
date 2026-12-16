@@ -29,8 +29,11 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <filesystem>
+#include <fstream>
+#include <iostream>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <set>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -78,6 +81,8 @@ std::string build_stamp()
     return stamp;
 }
 
+std::set<std::string> g_killed_probes; // probes that ended the app on an earlier launch of this build
+
 // What an earlier launch left: tests with a result keep it, a START with no result was the one that ended the app.
 // Results from a different build are kept as platform-tests-previous.txt and this launch starts from the top.
 void read_previous() noexcept
@@ -101,11 +106,21 @@ void read_previous() noexcept
     }
     std::array<char, 512> line{};
     std::string started;
+    std::set<std::string> tried;
     while (std::fgets(line.data(), line.size(), f) != nullptr)
     {
         char word[16] = {}, name[128] = {};
         if (std::sscanf(line.data(), "%15s %127s", word, name) != 2)
             continue;
+        // A probe that started (TRY) and never reported ended the app: it is skipped from now on.
+        if (std::strcmp(word, "TRY") == 0)
+            tried.insert(name);
+        else if (std::strcmp(word, "PROBE") == 0)
+        {
+            tried.erase(name);
+            if (std::strstr(line.data(), "ended the app") != nullptr)
+                g_killed_probes.insert(name);
+        }
         for (unsigned i = 0; i < test_count; ++i)
         {
             if (std::strcmp(platform_tests[i].name, name) != 0)
@@ -125,6 +140,14 @@ void read_previous() noexcept
         }
     }
     std::fclose(f);
+    for (const std::string &name : tried)
+    {
+        g_killed_probes.insert(name);
+        results = std::fopen(results_path, "a");
+        record("PROBE %s ended the app on the last launch, skipped from now on\n", name.c_str());
+        std::fclose(results);
+        results = nullptr;
+    }
     for (unsigned i = 0; i < test_count; ++i)
         if (!started.empty() && started == platform_tests[i].name && states[i] == State::pending)
         {
@@ -147,69 +170,111 @@ void probe(const char *what, bool ok)
         record("PROBE %s failed errno %d %s\n", what, e, std::strerror(e));
 }
 
+// Each probe records TRY before it runs, so one that ends the app is named on the next launch and skipped.
+template <typename Body> void try_probe(const char *name, Body body)
+{
+    if (g_killed_probes.count(name) != 0)
+        return;
+    record("TRY %s\n", name);
+    errno = 0;
+    const bool ok = body();
+    probe(name, ok);
+}
+
 void probe_platform() noexcept
 {
     const char *dir = "/app0/platform-tests-tmp";
-    errno = 0;
     std::error_code ec;
     const std::string tmp = std::filesystem::temp_directory_path(ec).string();
     record("PROBE temp_directory_path %s\n", ec ? ec.message().c_str() : tmp.c_str());
 
-    const int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    probe("open_directory", d >= 0);
-    if (d >= 0)
-    {
-        probe("fsync_directory", fsync(d) == 0);
-        close(d);
-    }
-    const std::string a = std::string(dir) + "/probe-a", b = std::string(dir) + "/probe-b",
-                      l = std::string(dir) + "/probe-link";
+    try_probe("open_directory", [&] {
+        const int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (d >= 0)
+            close(d);
+        return d >= 0;
+    });
+    try_probe("fsync_directory", [&] {
+        const int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        const bool ok = d >= 0 && fsync(d) == 0;
+        if (d >= 0)
+            close(d);
+        return ok;
+    });
+    const std::string a = std::string(dir) + "/probe-a", b = std::string(dir) + "/probe-b";
     unlink(a.c_str());
     unlink(b.c_str());
-    unlink(l.c_str());
-    const int f = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    probe("create_file", f >= 0);
-    if (f >= 0)
-    {
-        probe("write_file", write(f, "probe", 5) == 5);
-        probe("fsync_file", fsync(f) == 0);
-        const int flags = fcntl(f, F_GETFL, 0);
-        probe("fcntl_getfl", flags >= 0);
-        close(f);
-    }
-    probe("rename_file", std::rename(a.c_str(), b.c_str()) == 0);
+    try_probe("create_write_fsync_file", [&] {
+        const int f = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        const bool ok = f >= 0 && write(f, "probe", 5) == 5 && fsync(f) == 0 && fcntl(f, F_GETFL, 0) >= 0;
+        if (f >= 0)
+            close(f);
+        return ok;
+    });
+    try_probe("rename_file", [&] { return std::rename(a.c_str(), b.c_str()) == 0; });
     // A safe save writes a temporary file and renames it over the old one.
-    const int g = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (g >= 0)
-        close(g);
-    probe("rename_replaces_existing", std::rename(a.c_str(), b.c_str()) == 0);
-    probe("hard_link", link(b.c_str(), l.c_str()) == 0);
-    unlink(l.c_str());
+    try_probe("rename_replaces_existing", [&] {
+        const int g = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (g >= 0)
+            close(g);
+        return std::rename(a.c_str(), b.c_str()) == 0;
+    });
     unlink(a.c_str());
     unlink(b.c_str());
+    // The hard-link probe runs last, after every test: on 16 Dec (run 08) both launches ended right after the rename
+    // probes, where link() was next. WiiCompiled publishes files with link() (host_file.h, nand_settings.h, nand_api.cpp).
 
-    const int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    probe("tcp_socket", listener >= 0);
+    int listener = -1;
+    sockaddr_in address{};
+    socklen_t length = sizeof(address);
+    try_probe("tcp_socket", [&] {
+        listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        return listener >= 0;
+    });
     if (listener >= 0)
     {
-        sockaddr_in address{};
         address.sin_family = AF_INET;
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        address.sin_port = 0;
-        const bool bound = bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
-        probe("tcp_bind_loopback", bound);
+        bool bound = false;
+        try_probe("tcp_bind_loopback", [&] {
+            bound = bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+            return bound;
+        });
         if (bound)
         {
-            probe("tcp_listen", listen(listener, 1) == 0);
-            socklen_t length = sizeof(address);
+            try_probe("tcp_listen", [&] { return listen(listener, 1) == 0; });
             getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length);
-            const int peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-            probe("tcp_connect_loopback", peer >= 0 && connect(peer, reinterpret_cast<sockaddr *>(&address), length) == 0);
-            if (peer >= 0)
-                close(peer);
+            try_probe("tcp_connect_loopback", [&] {
+                const int peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+                const bool ok = peer >= 0 && connect(peer, reinterpret_cast<sockaddr *>(&address), length) == 0;
+                if (peer >= 0)
+                    close(peer);
+                return ok;
+            });
         }
         close(listener);
     }
+}
+
+// Last, after the tests: does link() work, fail, or end the app? (A TRY with no PROBE line means it ended the app.)
+void probe_hard_link() noexcept
+{
+    const std::string a = "/app0/platform-tests-tmp/link-a", l = "/app0/platform-tests-tmp/link-b";
+    unlink(a.c_str());
+    unlink(l.c_str());
+    const int f = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (f >= 0)
+        close(f);
+    try_probe("hard_link", [&] { return link(a.c_str(), l.c_str()) == 0; });
+    // What WiiCompiled could use instead to publish without replacing: an exclusive create.
+    try_probe("exclusive_create", [&] {
+        const int g = open(l.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+        if (g >= 0)
+            close(g);
+        return g >= 0 || errno == EEXIST;
+    });
+    unlink(a.c_str());
+    unlink(l.c_str());
 }
 
 void *run_all(void *) noexcept
@@ -222,25 +287,34 @@ void *run_all(void *) noexcept
     results = std::fopen(results_path, "a");
     if (fresh)
         record("BUILD %s\n", build_stamp().c_str());
-    // Every test's stdout and stderr go to one file, marked with the test's name. The console refuses dup2 (EPERM, as
-    // ps5platform/klog.h records; the first run, 16 Dec, came back empty), so on the PS5 the two streams are moved to
-    // the file instead: FreeBSD's FILE keeps its descriptor in _file. libc++'s cout and cerr write through them.
-    const int out = open(output_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (out >= 0)
+    // Every test's output goes to one file, marked with the test's name, without touching descriptors or libc
+    // internals: the console refuses dup2 (EPERM, ps5platform/klog.h; run 07 came back empty), and setting FreeBSD's
+    // FILE::_file had no effect with the app's own libc.prx (run 08). So, as mihawk-99's klog capture does, the C
+    // streams stdout and stderr become a new stream on the file; and libc++'s cout, cerr and clog, which keep the
+    // stdio handle they were made with, are pointed at a file buffer on the same file.
+    static std::filebuf cpp_out;
+    FILE *const c_out = std::fopen(output_path, "a");
+    const bool c_ok = c_out != nullptr;
+    if (c_ok)
     {
+        std::setvbuf(c_out, nullptr, _IOLBF, 0);
         std::fflush(stdout);
         std::fflush(stderr);
-#if defined(__PROSPERO__)
-        stdout->_file = static_cast<short>(out);
-        stderr->_file = static_cast<short>(out);
-#else
-        dup2(out, 1);
-        dup2(out, 2);
-#endif
-        std::printf("==== output capture on (%s)\n", build_stamp().c_str());
+        stdout = c_out;
+        stderr = c_out;
+        std::printf("==== C output captured (%s)\n", build_stamp().c_str());
         std::fflush(stdout);
     }
-    record("OUTPUT capture %s\n", out >= 0 ? "on" : "failed");
+    const bool cpp_ok = cpp_out.open(output_path, std::ios::out | std::ios::app) != nullptr;
+    if (cpp_ok)
+    {
+        std::cout.rdbuf(&cpp_out);
+        std::cerr.rdbuf(&cpp_out);
+        std::clog.rdbuf(&cpp_out);
+        std::cout.setf(std::ios::unitbuf); // each write lands at once, in order with the C stream
+        std::cout << "==== C++ output captured" << std::endl;
+    }
+    record("OUTPUT capture C %s, C++ %s\n", c_ok ? "on" : "failed", cpp_ok ? "on" : "failed");
     probe_platform();
     std::array<bool, test_count> program_ran{};
     for (unsigned i = 0; i < test_count; ++i)
@@ -271,12 +345,14 @@ void *run_all(void *) noexcept
         const int code = t.fn(t.arg_count + 1, argv.data());
         std::fflush(stdout);
         std::fflush(stderr);
+        std::cout.flush();
         states[i] = code == 0 ? State::pass : State::fail;
         if (code == 0)
             record("PASS %s\n", t.name);
         else
             record("FAIL %s exit code %d\n", t.name, code);
     }
+    probe_hard_link();
     record(relaunch.load() ? "RELAUNCH the app to run the rest\n" : "DONE all\n");
     finished.store(true);
     return nullptr;
