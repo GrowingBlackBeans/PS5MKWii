@@ -17,7 +17,7 @@ dawn_headers
 out=/cache/build/webgpu-layer-check
 mkdir -p "$out"
 sources=(/src/ps5/webgpu/src/vk.cpp /src/ps5/webgpu/src/instance.cpp /src/ps5/webgpu/src/device.cpp
-         /src/ps5/webgpu/src/buffer.cpp /src/ps5/webgpu/src/surface.cpp)
+         /src/ps5/webgpu/src/buffer.cpp /src/ps5/webgpu/src/surface.cpp /src/ps5/webgpu/src/texture.cpp)
 flags=(-std=c++20 -O1 -g -Wall -Wextra -Werror -Wno-missing-field-initializers "${webgpu_flags[@]}" -I /src/ps5/webgpu/src)
 clang++ "${flags[@]}" /src/tools/webgpu-layer-check/main.cpp "${sources[@]}" -lvulkan -lpthread -o "$out/check"
 

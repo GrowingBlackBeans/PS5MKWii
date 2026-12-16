@@ -390,6 +390,7 @@ extern "C" WGPUCommandBuffer wgpuCommandEncoderFinish(WGPUCommandEncoder encoder
     device->vk.vkEndCommandBuffer(encoder->cmd);
     c->cmd = encoder->cmd;
     c->buffers = std::move(encoder->buffers);
+    c->textures = std::move(encoder->textures);
     encoder->cmd = VK_NULL_HANDLE;
     return c;
 }

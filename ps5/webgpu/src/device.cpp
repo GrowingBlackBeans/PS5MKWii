@@ -5,6 +5,7 @@
 #include "internal.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 using namespace ps5wgpu;
@@ -267,6 +268,7 @@ WGPUDeviceImpl *create_device(WGPUAdapterImpl *adapter, const WGPUDeviceDescript
     enable.textureCompressionBC = has(WGPUFeatureName_TextureCompressionBC) ? VK_TRUE : VK_FALSE;
     enable.independentBlend = adapter->features.independentBlend;
     enable.fillModeNonSolid = adapter->features.fillModeNonSolid;
+    enable.samplerAnisotropy = adapter->features.samplerAnisotropy;
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     v12.timelineSemaphore = VK_TRUE;
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -366,6 +368,8 @@ WGPUDeviceImpl::~WGPUDeviceImpl()
         WGPUDevice self = this;
         lost.callback(&self, WGPUDeviceLostReason_Destroyed, view_of("device destroyed"), lost.userdata1, lost.userdata2);
     }
+    for (auto &[key, sampler] : samplers)
+        vk.vkDestroySampler(device, sampler, nullptr);
     vk.vkDestroyCommandPool(device, pool, nullptr);
     vk.vkDestroySemaphore(device, timeline, nullptr);
     vk.vkDestroyDevice(device, nullptr);
@@ -485,6 +489,8 @@ extern "C" void wgpuQueueSubmit(WGPUQueue queue, size_t commandCount, WGPUComman
             c->submitted = true;
             for (auto &b : c->buffers)
                 b->last_use = serial;
+            for (auto &t : c->textures)
+                t->last_use = serial;
             VkCommandBuffer cmd = c->cmd;
             c->cmd = VK_NULL_HANDLE; // freed by the device once the GPU is done with it
             device->bury(serial, [device, cmd] {
@@ -555,4 +561,18 @@ extern "C" void wgpuQueueWriteBuffer(WGPUQueue queue, WGPUBuffer buffer, uint64_
     const uint64_t serial = device->submitted + 1; // the submit that carries the pending commands
     buffer->last_use = serial;
     device->bury(serial, [device, staging]() mutable { free_buffer(device, staging); });
+}
+
+// Not called by aurora; kept beside the adapter's, as the checks ask the device what it enabled.
+extern "C" WGPUBool wgpuDeviceHasFeature(WGPUDevice device, WGPUFeatureName feature)
+{
+    return std::find(device->features.begin(), device->features.end(), feature) != device->features.end();
+}
+
+extern "C" void wgpuDeviceGetFeatures(WGPUDevice device, WGPUSupportedFeatures *features)
+{
+    auto *copy = static_cast<WGPUFeatureName *>(std::malloc(sizeof(WGPUFeatureName) * device->features.size()));
+    std::copy(device->features.begin(), device->features.end(), copy);
+    features->featureCount = device->features.size();
+    features->features = copy;
 }

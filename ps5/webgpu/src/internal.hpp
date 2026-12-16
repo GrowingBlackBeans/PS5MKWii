@@ -46,6 +46,7 @@ namespace ps5wgpu
     X(vkGetPhysicalDeviceFeatures2)                                                                                  \
     X(vkGetPhysicalDeviceQueueFamilyProperties)                                                                      \
     X(vkGetPhysicalDeviceMemoryProperties)                                                                           \
+    X(vkGetPhysicalDeviceFormatProperties)                                                                           \
     X(vkEnumerateDeviceExtensionProperties)                                                                          \
     X(vkCreateDevice)                                                                                                \
     X(vkGetDeviceProcAddr)
@@ -75,6 +76,19 @@ namespace ps5wgpu
     X(vkEndCommandBuffer)                                                                                            \
     X(vkCmdCopyBuffer)                                                                                               \
     X(vkCmdFillBuffer)                                                                                               \
+    X(vkCreateImage)                                                                                                 \
+    X(vkDestroyImage)                                                                                                \
+    X(vkGetImageMemoryRequirements)                                                                                  \
+    X(vkBindImageMemory)                                                                                             \
+    X(vkCreateImageView)                                                                                             \
+    X(vkDestroyImageView)                                                                                            \
+    X(vkCreateSampler)                                                                                               \
+    X(vkDestroySampler)                                                                                              \
+    X(vkCmdCopyBufferToImage)                                                                                        \
+    X(vkCmdCopyImageToBuffer)                                                                                        \
+    X(vkCmdCopyImage)                                                                                                \
+    X(vkCmdClearColorImage)                                                                                          \
+    X(vkCmdClearDepthStencilImage)                                                                                   \
     X(vkCmdPipelineBarrier)
 
 struct Vk
@@ -222,6 +236,7 @@ struct WGPUDeviceImpl : ps5wgpu::Object
     void collect(); // destroys what the GPU is done with
 
     WGPUQueueImpl *queue = nullptr; // not owned: see WGPUQueueImpl
+    std::map<std::string, VkSampler> samplers; // identical samplers share one VkSampler, freed with the device
     WGPULoggingCallbackInfo logging{};
     WGPUUncapturedErrorCallbackInfo uncaptured{};
     WGPUDeviceLostCallbackInfo lost{};
@@ -275,6 +290,7 @@ struct WGPUCommandEncoderImpl : ps5wgpu::Object
     ps5wgpu::Ref<WGPUDeviceImpl> device;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     std::vector<ps5wgpu::Ref<WGPUBufferImpl>> buffers; // used: their last_use becomes the submit's serial
+    std::vector<ps5wgpu::Ref<struct WGPUTextureImpl>> textures;
     bool finished = false;
     ~WGPUCommandEncoderImpl() override;
 };
@@ -284,8 +300,61 @@ struct WGPUCommandBufferImpl : ps5wgpu::Object
     ps5wgpu::Ref<WGPUDeviceImpl> device;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     std::vector<ps5wgpu::Ref<WGPUBufferImpl>> buffers;
+    std::vector<ps5wgpu::Ref<struct WGPUTextureImpl>> textures;
     bool submitted = false;
     ~WGPUCommandBufferImpl() override;
+};
+
+// ---- textures ----
+namespace ps5wgpu
+{
+struct FormatInfo
+{
+    WGPUTextureFormat format;
+    VkFormat vk;
+    uint32_t block_bytes; // bytes per texel, or per 4x4 block for BC formats
+    uint32_t block_w, block_h;
+    VkImageAspectFlags aspects;
+};
+const FormatInfo *format_info(WGPUTextureFormat format);           // null: not a format aurora uses
+VkFormat vk_format(WGPUDeviceImpl *device, WGPUTextureFormat format); // what the device will make it as
+} // namespace ps5wgpu
+
+// Every texture lives in VK_IMAGE_LAYOUT_GENERAL from its creation on: valid for every use, so no layout has to be tracked
+// across command buffers recorded in one order and submitted in another. Correct first; per-use layouts (and the
+// compression AMD keeps in them) are a later optimisation.
+struct WGPUTextureImpl : ps5wgpu::Object
+{
+    ps5wgpu::Ref<WGPUDeviceImpl> device;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkFormat vk_format = VK_FORMAT_UNDEFINED;
+    const ps5wgpu::FormatInfo *info = nullptr;
+    WGPUTextureFormat format = WGPUTextureFormat_Undefined;
+    WGPUTextureDimension dimension = WGPUTextureDimension_2D;
+    WGPUExtent3D size{};
+    uint32_t mips = 1, samples = 1;
+    WGPUTextureUsage usage = 0;
+    uint64_t last_use = 0;
+    bool destroyed = false;
+    void destroy_now_or_later();
+    ~WGPUTextureImpl() override;
+};
+
+struct WGPUTextureViewImpl : ps5wgpu::Object
+{
+    ps5wgpu::Ref<WGPUTextureImpl> texture;
+    VkImageView view = VK_NULL_HANDLE;
+    WGPUTextureFormat format = WGPUTextureFormat_Undefined;
+    VkImageAspectFlags aspects = 0;
+    uint32_t base_mip = 0, mips = 1, base_layer = 0, layers = 1;
+    ~WGPUTextureViewImpl() override;
+};
+
+struct WGPUSamplerImpl : ps5wgpu::Object
+{
+    ps5wgpu::Ref<WGPUDeviceImpl> device;
+    VkSampler sampler = VK_NULL_HANDLE; // owned by the device's cache
 };
 
 namespace ps5wgpu
