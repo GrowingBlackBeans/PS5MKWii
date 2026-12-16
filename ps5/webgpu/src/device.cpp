@@ -269,8 +269,13 @@ WGPUDeviceImpl *create_device(WGPUAdapterImpl *adapter, const WGPUDeviceDescript
     enable.independentBlend = adapter->features.independentBlend;
     enable.fillModeNonSolid = adapter->features.fillModeNonSolid;
     enable.samplerAnisotropy = adapter->features.samplerAnisotropy;
+    enable.depthClamp = adapter->features.depthClamp;         // unclippedDepth
+    enable.depthBiasClamp = adapter->features.depthBiasClamp; // depthBiasClamp other than 0
+    VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    v13.dynamicRendering = VK_TRUE;
     VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     v12.timelineSemaphore = VK_TRUE;
+    v12.pNext = &v13;
     VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     f2.pNext = &v12;
     f2.features = enable;
@@ -370,6 +375,8 @@ WGPUDeviceImpl::~WGPUDeviceImpl()
     }
     for (auto &[key, sampler] : samplers)
         vk.vkDestroySampler(device, sampler, nullptr);
+    for (VkDescriptorPool p : descriptor_pools)
+        vk.vkDestroyDescriptorPool(device, p, nullptr);
     vk.vkDestroyCommandPool(device, pool, nullptr);
     vk.vkDestroySemaphore(device, timeline, nullptr);
     vk.vkDestroyDevice(device, nullptr);
@@ -491,6 +498,8 @@ extern "C" void wgpuQueueSubmit(WGPUQueue queue, size_t commandCount, WGPUComman
                 b->last_use = serial;
             for (auto &t : c->textures)
                 t->last_use = serial;
+            for (auto &o : c->tracked)
+                o->mark_used(serial);
             VkCommandBuffer cmd = c->cmd;
             c->cmd = VK_NULL_HANDLE; // freed by the device once the GPU is done with it
             device->bury(serial, [device, cmd] {

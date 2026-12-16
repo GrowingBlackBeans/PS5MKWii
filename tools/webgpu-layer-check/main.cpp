@@ -136,6 +136,31 @@ constexpr const char *kComputeWgsl = R"(
 }
 )";
 
+// Immediates and a dynamic-offset uniform in a compute shader: out[i] = u.base + imm + i.
+constexpr const char *kComputeImmWgsl = R"(
+var<immediate> imm: u32;
+struct U { base: u32 };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < arrayLength(&out)) { out[id.x] = u.base + imm + id.x; }
+}
+)";
+// ImGui's vertex layout (two Float32x2 and a Unorm8x4), and a dual-source blend output.
+constexpr const char *kVertexInputWgsl = R"(
+struct VsOut { @builtin(position) pos: vec4f, @location(0) colour: vec4f };
+@vertex fn vs_main(@location(0) pos: vec2f, @location(1) uv: vec2f, @location(2) colour: vec4f) -> VsOut {
+  return VsOut(vec4f(pos + uv * 0.0, 0.0, 1.0), colour);
+}
+@fragment fn fs_main(v: VsOut) -> @location(0) vec4f { return v.colour; }
+)";
+constexpr const char *kDualSourceWgsl = R"(
+enable dual_source_blending;
+struct FsOut { @location(0) @blend_src(0) colour: vec4f, @location(0) @blend_src(1) blend: vec4f };
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i), 0.0, 0.0, 1.0); }
+@fragment fn fs_main() -> FsOut { return FsOut(vec4f(1.0), vec4f(0.5)); }
+)";
+
 wgpu::ShaderModule wgsl_module(const wgpu::Device &device, const std::string &code)
 {
     wgpu::ShaderSourceWGSL source;
@@ -572,7 +597,191 @@ int main()
               "WGSL that does not compile: one validation error, and still a module object (as in Dawn)");
     }
 
-    check(g_errors.load() == 3, "no error reported but the three deliberate ones");
+    // ---- bind groups, pipelines, compute passes ----
+    {
+        constexpr uint32_t N = 256;
+        std::vector<uint32_t> values(N);
+        for (uint32_t i = 0; i < N; ++i)
+            values[i] = i * 3 + 1;
+        wgpu::BufferDescriptor sd{.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc,
+                                  .size = N * 4};
+        wgpu::Buffer data = device.CreateBuffer(&sd);
+        queue.WriteBuffer(data, 0, values.data(), N * 4);
+
+        wgpu::BindGroupLayoutEntry entry{.binding = 0, .visibility = wgpu::ShaderStage::Compute,
+                                         .buffer = {.type = wgpu::BufferBindingType::Storage}};
+        wgpu::BindGroupLayoutDescriptor bgld{.entryCount = 1, .entries = &entry};
+        wgpu::BindGroupLayout bgl = device.CreateBindGroupLayout(&bgld);
+        wgpu::PipelineLayoutDescriptor pld{.bindGroupLayoutCount = 1, .bindGroupLayouts = &bgl};
+        wgpu::PipelineLayout pl = device.CreatePipelineLayout(&pld);
+        wgpu::ComputePipelineDescriptor cpd{.layout = pl, .compute = {.module = wgsl_module(device, kComputeWgsl),
+                                                                       .entryPoint = "cs_main"}};
+        wgpu::ComputePipeline pipeline = device.CreateComputePipeline(&cpd);
+        wgpu::BindGroupEntry be{.binding = 0, .buffer = data};
+        wgpu::BindGroupDescriptor bgd{.layout = bgl, .entryCount = 1, .entries = &be};
+        wgpu::BindGroup group = device.CreateBindGroup(&bgd);
+        check(bgl && pl && pipeline && group, "bind group layout, pipeline layout, compute pipeline and bind group made");
+
+        wgpu::CommandEncoder e = device.CreateCommandEncoder();
+        wgpu::ComputePassEncoder pass = e.BeginComputePass();
+        pass.SetBindGroup(0, group); // before the pipeline: WebGPU allows either order
+        pass.SetPipeline(pipeline);
+        pass.DispatchWorkgroups(N / 64);
+        pass.DispatchWorkgroups(N / 64); // twice: the second must see the first's writes
+        pass.End();
+        wgpu::CommandBuffer c = e.Finish();
+        queue.Submit(1, &c);
+        // Dropped while the GPU may still run them: freed only once it is done (validation would see a use after free).
+        pipeline = nullptr;
+        group = nullptr;
+        pl = nullptr;
+        bgl = nullptr;
+        const std::vector<uint32_t> got = read_back(device, queue, data, N * 4);
+        bool right = got.size() == N;
+        for (uint32_t i = 0; right && i < N; ++i)
+            right = got[i] == values[i] * 4;
+        check(right, "a compute pass ran twice through a bind group: every value doubled twice, in order");
+    }
+    {
+        // Immediates and a uniform buffer with a dynamic offset.
+        constexpr uint32_t N = 128;
+        const uint32_t align = 256;
+        std::vector<uint32_t> uniforms(align / 4 * 2, 0);
+        uniforms[0] = 1000;
+        uniforms[align / 4] = 5000; // the block a dynamic offset of 256 picks
+        wgpu::BufferDescriptor ud{.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst, .size = align * 2};
+        wgpu::Buffer ubuf = device.CreateBuffer(&ud);
+        queue.WriteBuffer(ubuf, 0, uniforms.data(), align * 2);
+        wgpu::BufferDescriptor od{.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, .size = N * 4};
+        wgpu::Buffer out = device.CreateBuffer(&od);
+        const wgpu::BindGroupLayoutEntry entries[] = {
+            {.binding = 0, .visibility = wgpu::ShaderStage::Compute,
+             .buffer = {.type = wgpu::BufferBindingType::Uniform, .hasDynamicOffset = true, .minBindingSize = 4}},
+            {.binding = 1, .visibility = wgpu::ShaderStage::Compute, .buffer = {.type = wgpu::BufferBindingType::Storage}}};
+        wgpu::BindGroupLayoutDescriptor bgld{.entryCount = 2, .entries = entries};
+        wgpu::BindGroupLayout bgl = device.CreateBindGroupLayout(&bgld);
+        wgpu::PipelineLayoutDescriptor pld{.bindGroupLayoutCount = 1, .bindGroupLayouts = &bgl, .immediateSize = 4};
+        wgpu::PipelineLayout pl = device.CreatePipelineLayout(&pld);
+        wgpu::ComputePipelineDescriptor cpd{.layout = pl, .compute = {.module = wgsl_module(device, kComputeImmWgsl)}};
+        wgpu::ComputePipeline pipeline = device.CreateComputePipeline(&cpd); // no entry name: the module's only one
+        const wgpu::BindGroupEntry be[] = {{.binding = 0, .buffer = ubuf, .size = 16}, {.binding = 1, .buffer = out}};
+        wgpu::BindGroupDescriptor bgd{.layout = bgl, .entryCount = 2, .entries = be};
+        wgpu::BindGroup group = device.CreateBindGroup(&bgd);
+        wgpu::CommandEncoder e = device.CreateCommandEncoder();
+        wgpu::ComputePassEncoder pass = e.BeginComputePass();
+        pass.SetPipeline(pipeline);
+        const uint32_t offset = align, imm = 7;
+        pass.SetBindGroup(0, group, 1, &offset);
+        pass.SetImmediates(0, &imm, 4);
+        pass.DispatchWorkgroups(N / 64);
+        pass.End();
+        wgpu::CommandBuffer c = e.Finish();
+        queue.Submit(1, &c);
+        const std::vector<uint32_t> got = read_back(device, queue, out, N * 4);
+        bool right = pipeline && got.size() == N;
+        for (uint32_t i = 0; right && i < N; ++i)
+            right = got[i] == 5000 + 7 + i;
+        check(right, "immediates and a dynamic uniform offset reach the shader (out[i] = 5000 + 7 + i)");
+    }
+    {
+        // A render pipeline of aurora's shape: immediates, two bind groups, blending, depth; and others aurora makes.
+        const wgpu::BindGroupLayoutEntry g0[] = {
+            {.binding = 0, .visibility = wgpu::ShaderStage::Vertex, .buffer = {.type = wgpu::BufferBindingType::Uniform}},
+            {.binding = 1, .visibility = wgpu::ShaderStage::Vertex,
+             .buffer = {.type = wgpu::BufferBindingType::ReadOnlyStorage}}};
+        const wgpu::BindGroupLayoutEntry g1[] = {
+            {.binding = 0, .visibility = wgpu::ShaderStage::Fragment,
+             .texture = {.sampleType = wgpu::TextureSampleType::Float, .viewDimension = wgpu::TextureViewDimension::e2D}},
+            {.binding = 1, .visibility = wgpu::ShaderStage::Fragment, .sampler = {.type = wgpu::SamplerBindingType::Filtering}}};
+        wgpu::BindGroupLayoutDescriptor d0{.entryCount = 2, .entries = g0}, d1{.entryCount = 2, .entries = g1};
+        const wgpu::BindGroupLayout layouts[] = {device.CreateBindGroupLayout(&d0), device.CreateBindGroupLayout(&d1)};
+        wgpu::PipelineLayoutDescriptor pld{.bindGroupLayoutCount = 2, .bindGroupLayouts = layouts, .immediateSize = 32};
+        wgpu::PipelineLayout pl = device.CreatePipelineLayout(&pld);
+        wgpu::ShaderModule module = wgsl_module(device, kRenderWgsl);
+        const wgpu::BlendState alpha{.color = {.operation = wgpu::BlendOperation::Add, .srcFactor = wgpu::BlendFactor::SrcAlpha,
+                                               .dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha},
+                                     .alpha = {.operation = wgpu::BlendOperation::Add, .srcFactor = wgpu::BlendFactor::One,
+                                               .dstFactor = wgpu::BlendFactor::Zero}};
+        wgpu::ColorTargetState target{.format = wgpu::TextureFormat::RGBA8Unorm, .blend = &alpha};
+        wgpu::FragmentState fs{.module = module, .entryPoint = "fs_main", .targetCount = 1, .targets = &target};
+        wgpu::DepthStencilState depth{.format = wgpu::TextureFormat::Depth32Float,
+                                      .depthWriteEnabled = wgpu::OptionalBool::True,
+                                      .depthCompare = wgpu::CompareFunction::LessEqual, .depthBias = 2,
+                                      .depthBiasSlopeScale = 1.5f};
+        wgpu::RenderPipelineDescriptor rpd{.layout = pl, .vertex = {.module = module, .entryPoint = "vs_main"},
+                                           .primitive = {.topology = wgpu::PrimitiveTopology::TriangleList,
+                                                         .frontFace = wgpu::FrontFace::CW, .cullMode = wgpu::CullMode::None},
+                                           .depthStencil = &depth, .multisample = {.count = 1}, .fragment = &fs};
+        wgpu::RenderPipeline gx_like = device.CreateRenderPipeline(&rpd);
+
+        // Multisampled (4x), into BGRA8 with a stencil test like aurora's (Stencil8, Replace then Equal).
+        wgpu::ColorTargetState bgra{.format = wgpu::TextureFormat::BGRA8Unorm, .writeMask = wgpu::ColorWriteMask::Red};
+        wgpu::FragmentState fs2{.module = module, .entryPoint = "fs_main", .targetCount = 1, .targets = &bgra};
+        wgpu::DepthStencilState stencil{.format = wgpu::TextureFormat::Stencil8,
+                                        .stencilFront = {.compare = wgpu::CompareFunction::Equal,
+                                                         .passOp = wgpu::StencilOperation::IncrementClamp},
+                                        .stencilBack = {.compare = wgpu::CompareFunction::Always,
+                                                        .passOp = wgpu::StencilOperation::Replace},
+                                        .stencilReadMask = 0xFF, .stencilWriteMask = 0xFF};
+        wgpu::RenderPipelineDescriptor rpd2 = rpd;
+        rpd2.depthStencil = &stencil;
+        rpd2.multisample.count = 4;
+        rpd2.fragment = &fs2;
+        wgpu::RenderPipeline msaa_stencil = device.CreateRenderPipeline(&rpd2);
+
+        // ImGui's: vertex buffers, no bind groups, a 16-bit index strip... as a list here, with constant blending.
+        wgpu::ShaderModule vin = wgsl_module(device, kVertexInputWgsl);
+        const wgpu::VertexAttribute attrs[] = {{.format = wgpu::VertexFormat::Float32x2, .offset = 0, .shaderLocation = 0},
+                                               {.format = wgpu::VertexFormat::Float32x2, .offset = 8, .shaderLocation = 1},
+                                               {.format = wgpu::VertexFormat::Unorm8x4, .offset = 16, .shaderLocation = 2}};
+        wgpu::VertexBufferLayout vbl{.stepMode = wgpu::VertexStepMode::Vertex, .arrayStride = 20, .attributeCount = 3,
+                                     .attributes = attrs};
+        const wgpu::BlendState constant{.color = {.srcFactor = wgpu::BlendFactor::Constant, .dstFactor = wgpu::BlendFactor::Zero},
+                                        .alpha = {.srcFactor = wgpu::BlendFactor::One, .dstFactor = wgpu::BlendFactor::Zero}};
+        wgpu::ColorTargetState t3{.format = wgpu::TextureFormat::RGBA8Unorm, .blend = &constant};
+        wgpu::FragmentState fs3{.module = vin, .entryPoint = "fs_main", .targetCount = 1, .targets = &t3};
+        wgpu::PipelineLayoutDescriptor empty{};
+        wgpu::RenderPipelineDescriptor rpd3{.layout = device.CreatePipelineLayout(&empty),
+                                            .vertex = {.module = vin, .entryPoint = "vs_main", .bufferCount = 1,
+                                                       .buffers = &vbl},
+                                            .primitive = {.topology = wgpu::PrimitiveTopology::TriangleStrip,
+                                                          .stripIndexFormat = wgpu::IndexFormat::Uint16},
+                                            .multisample = {.count = 1}, .fragment = &fs3};
+        wgpu::RenderPipeline imgui_like = device.CreateRenderPipeline(&rpd3);
+        check(gx_like && msaa_stencil && imgui_like,
+              "render pipelines: aurora's GX shape, 4x multisampled with a stencil test, and ImGui's vertex buffers");
+
+        if (device.HasFeature(wgpu::FeatureName::DualSourceBlending))
+        {
+            wgpu::ShaderModule dual = wgsl_module(device, kDualSourceWgsl);
+            const wgpu::BlendState src1{.color = {.srcFactor = wgpu::BlendFactor::One,
+                                                  .dstFactor = wgpu::BlendFactor::OneMinusSrc1Alpha},
+                                        .alpha = {.srcFactor = wgpu::BlendFactor::One, .dstFactor = wgpu::BlendFactor::Zero}};
+            wgpu::ColorTargetState t4{.format = wgpu::TextureFormat::RGBA8Unorm, .blend = &src1};
+            wgpu::FragmentState fs4{.module = dual, .entryPoint = "fs_main", .targetCount = 1, .targets = &t4};
+            wgpu::RenderPipelineDescriptor rpd4{.layout = device.CreatePipelineLayout(&empty),
+                                                .vertex = {.module = dual, .entryPoint = "vs_main"},
+                                                .multisample = {.count = 1}, .fragment = &fs4};
+            check(static_cast<bool>(device.CreateRenderPipeline(&rpd4)), "a dual-source blending pipeline (Src1Alpha)");
+        }
+
+        int before = g_errors.load();
+        wgpu::RenderPipelineDescriptor wrong = rpd;
+        wrong.vertex.entryPoint = "no_such_entry";
+        check(!device.CreateRenderPipeline(&wrong) && g_errors.load() == before + 1,
+              "a pipeline naming a missing entry point reports one validation error");
+        before = g_errors.load();
+        wgpu::BufferDescriptor bd{.usage = wgpu::BufferUsage::CopyDst, .size = 256};
+        wgpu::Buffer not_uniform = device.CreateBuffer(&bd);
+        wgpu::BufferDescriptor sd{.usage = wgpu::BufferUsage::Storage, .size = 256};
+        wgpu::Buffer storage = device.CreateBuffer(&sd);
+        const wgpu::BindGroupEntry bad[] = {{.binding = 0, .buffer = not_uniform}, {.binding = 1, .buffer = storage}};
+        wgpu::BindGroupDescriptor bgd{.layout = layouts[0], .entryCount = 2, .entries = bad};
+        check(!device.CreateBindGroup(&bgd) && g_errors.load() == before + 1,
+              "a bind group with a buffer lacking Uniform usage reports one validation error");
+    }
+
+    check(g_errors.load() == 5, "no error reported but the five deliberate ones");
     queue = nullptr;
     device = nullptr;
     check(g_lost_destroyed.load() == 1, "releasing the device reports it lost with reason Destroyed");

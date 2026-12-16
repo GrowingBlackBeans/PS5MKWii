@@ -354,7 +354,7 @@ extern "C" void wgpuCommandEncoderCopyBufferToBuffer(WGPUCommandEncoder encoder,
     std::lock_guard guard(device->lock);
     if (size == WGPU_WHOLE_SIZE)
         size = sourceOffset <= source->size ? source->size - sourceOffset : 0;
-    if (encoder->finished || source->destroyed || destination->destroyed || !(source->usage & WGPUBufferUsage_CopySrc) ||
+    if (encoder->finished || encoder->in_pass || source->destroyed || destination->destroyed || !(source->usage & WGPUBufferUsage_CopySrc) ||
         !(destination->usage & WGPUBufferUsage_CopyDst) || size % 4 != 0 || sourceOffset % 4 != 0 ||
         destinationOffset % 4 != 0 || sourceOffset > source->size || size > source->size - sourceOffset ||
         destinationOffset > destination->size || size > destination->size - destinationOffset)
@@ -383,6 +383,11 @@ extern "C" WGPUCommandBuffer wgpuCommandEncoderFinish(WGPUCommandEncoder encoder
         device->error(WGPUErrorType_Validation, "CommandEncoder finished twice");
         return c; // an invalid command buffer: submitting it reports an error
     }
+    if (encoder->in_pass)
+    {
+        device->error(WGPUErrorType_Validation, "CommandEncoder finished with a pass still open");
+        return c;
+    }
     encoder->finished = true;
     // Everything this work wrote is visible to the host and to what comes next.
     full_barrier(device->vk, encoder->cmd);
@@ -391,6 +396,7 @@ extern "C" WGPUCommandBuffer wgpuCommandEncoderFinish(WGPUCommandEncoder encoder
     c->cmd = encoder->cmd;
     c->buffers = std::move(encoder->buffers);
     c->textures = std::move(encoder->textures);
+    c->tracked = std::move(encoder->tracked);
     encoder->cmd = VK_NULL_HANDLE;
     return c;
 }

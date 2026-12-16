@@ -91,6 +91,22 @@ namespace ps5wgpu
     X(vkCmdCopyImage)                                                                                                \
     X(vkCmdClearColorImage)                                                                                          \
     X(vkCmdClearDepthStencilImage)                                                                                   \
+    X(vkCreateDescriptorSetLayout)                                                                                \
+    X(vkDestroyDescriptorSetLayout)                                                                               \
+    X(vkCreatePipelineLayout)                                                                                     \
+    X(vkDestroyPipelineLayout)                                                                                    \
+    X(vkCreateDescriptorPool)                                                                                     \
+    X(vkDestroyDescriptorPool)                                                                                    \
+    X(vkAllocateDescriptorSets)                                                                                   \
+    X(vkFreeDescriptorSets)                                                                                       \
+    X(vkUpdateDescriptorSets)                                                                                     \
+    X(vkCreateGraphicsPipelines)                                                                                  \
+    X(vkCreateComputePipelines)                                                                                   \
+    X(vkDestroyPipeline)                                                                                          \
+    X(vkCmdBindPipeline)                                                                                          \
+    X(vkCmdBindDescriptorSets)                                                                                    \
+    X(vkCmdPushConstants)                                                                                         \
+    X(vkCmdDispatch)                                                                                              \
     X(vkCmdPipelineBarrier)
 
 struct Vk
@@ -117,6 +133,14 @@ struct Object
 {
     std::atomic<uint32_t> refs{1};
     virtual ~Object() = default;
+};
+
+// An object whose Vulkan handles commands use (pipelines, bind groups): freed only once the last submit that used it is
+// done. `mark_used` runs at each submit; a bind group passes it on to the buffers and textures it holds.
+struct Tracked : Object
+{
+    uint64_t last_use = 0;
+    virtual void mark_used(uint64_t serial) { last_use = serial; }
 };
 
 template <typename T> T *add_ref(T *object)
@@ -199,6 +223,7 @@ struct WGPUAdapterImpl : ps5wgpu::Object
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceFeatures features{};
     bool timeline_semaphores = false;
+    bool dynamic_rendering = false; // Vulkan 1.3: render passes without VkRenderPass objects
     uint32_t queue_family = UINT32_MAX;
     std::vector<WGPUFeatureName> supported;
     WGPULimits limits{};
@@ -239,6 +264,9 @@ struct WGPUDeviceImpl : ps5wgpu::Object
 
     WGPUQueueImpl *queue = nullptr; // not owned: see WGPUQueueImpl
     std::map<std::string, VkSampler> samplers; // identical samplers share one VkSampler, freed with the device
+    // Bind groups come from shared descriptor pools; another pool is made when the last one is full.
+    std::vector<VkDescriptorPool> descriptor_pools;
+    bool allocate_set(VkDescriptorSetLayout layout, VkDescriptorSet &set, VkDescriptorPool &from);
     WGPULoggingCallbackInfo logging{};
     WGPUUncapturedErrorCallbackInfo uncaptured{};
     WGPUDeviceLostCallbackInfo lost{};
@@ -293,7 +321,9 @@ struct WGPUCommandEncoderImpl : ps5wgpu::Object
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     std::vector<ps5wgpu::Ref<WGPUBufferImpl>> buffers; // used: their last_use becomes the submit's serial
     std::vector<ps5wgpu::Ref<struct WGPUTextureImpl>> textures;
+    std::vector<ps5wgpu::Ref<ps5wgpu::Tracked>> tracked; // pipelines and bind groups the commands use
     bool finished = false;
+    bool in_pass = false; // a pass is open: the encoder takes no other command until it ends
     ~WGPUCommandEncoderImpl() override;
 };
 
@@ -303,6 +333,7 @@ struct WGPUCommandBufferImpl : ps5wgpu::Object
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     std::vector<ps5wgpu::Ref<WGPUBufferImpl>> buffers;
     std::vector<ps5wgpu::Ref<struct WGPUTextureImpl>> textures;
+    std::vector<ps5wgpu::Ref<ps5wgpu::Tracked>> tracked;
     bool submitted = false;
     ~WGPUCommandBufferImpl() override;
 };
@@ -376,6 +407,85 @@ struct WGPUShaderModuleImpl : ps5wgpu::Object
     // The entry point a pipeline names (null name: the module's only one of `stage`), or null.
     const Entry *find(const char *name, size_t length, VkShaderStageFlagBits stage) const;
     ~WGPUShaderModuleImpl() override;
+};
+
+// ---- bind groups and pipelines ----
+struct WGPUBindGroupLayoutImpl : ps5wgpu::Object
+{
+    struct Binding
+    {
+        uint32_t binding = 0;
+        VkDescriptorType type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        bool dynamic = false;
+    };
+    ps5wgpu::Ref<WGPUDeviceImpl> device;
+    VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+    std::vector<Binding> bindings; // by binding number, the order dynamic offsets come in
+    uint32_t dynamic_count = 0;
+    const Binding *find(uint32_t binding) const;
+    ~WGPUBindGroupLayoutImpl() override;
+};
+
+struct WGPUBindGroupImpl : ps5wgpu::Tracked
+{
+    ps5wgpu::Ref<WGPUBindGroupLayoutImpl> layout;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    std::vector<ps5wgpu::Ref<WGPUBufferImpl>> buffers; // kept alive, and marked used with the group
+    std::vector<ps5wgpu::Ref<WGPUTextureViewImpl>> views;
+    std::vector<ps5wgpu::Ref<WGPUSamplerImpl>> samplers;
+    void mark_used(uint64_t serial) override;
+    ~WGPUBindGroupImpl() override;
+};
+
+struct WGPUPipelineLayoutImpl : ps5wgpu::Object
+{
+    ps5wgpu::Ref<WGPUDeviceImpl> device;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    std::vector<ps5wgpu::Ref<WGPUBindGroupLayoutImpl>> groups;
+    uint32_t immediate_size = 0; // bytes of immediates: a push-constant range at offset 0, for every stage
+    ~WGPUPipelineLayoutImpl() override;
+};
+
+// Both kinds of pipeline: a Vulkan pipeline and the layout it was made with.
+struct PipelineBase : ps5wgpu::Tracked
+{
+    ps5wgpu::Ref<WGPUPipelineLayoutImpl> layout;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    ~PipelineBase() override;
+};
+struct WGPURenderPipelineImpl : PipelineBase
+{
+};
+struct WGPUComputePipelineImpl : PipelineBase
+{
+};
+
+// The bind groups a pass has set, bound for the pipeline in use when work is recorded (WebGPU allows them in any order).
+struct PassBindings
+{
+    struct Slot
+    {
+        ps5wgpu::Ref<WGPUBindGroupImpl> group;
+        std::vector<uint32_t> offsets;
+        bool dirty = false;
+    };
+    std::vector<Slot> slots;
+    std::vector<uint8_t> immediates; // SetImmediates data, pushed before each draw or dispatch
+    bool immediates_dirty = false;
+    // Binds what changed (everything, after a pipeline change); false with an error if the pipeline lacks a group.
+    bool flush(WGPUDeviceImpl *device, VkCommandBuffer cmd, VkPipelineBindPoint point, PipelineBase *pipeline,
+               bool pipeline_changed);
+};
+
+struct WGPUComputePassEncoderImpl : ps5wgpu::Object
+{
+    ps5wgpu::Ref<WGPUCommandEncoderImpl> encoder;
+    ps5wgpu::Ref<WGPUComputePipelineImpl> pipeline;
+    bool pipeline_changed = false;
+    PassBindings bindings;
+    bool ended = false;
+    ~WGPUComputePassEncoderImpl() override = default;
 };
 
 namespace ps5wgpu

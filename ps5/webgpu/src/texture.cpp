@@ -613,7 +613,7 @@ extern "C" void wgpuCommandEncoderCopyBufferToTexture(WGPUCommandEncoder encoder
     VkBufferImageCopy r{};
     WGPUBufferImpl *b = source->buffer;
     WGPUTextureImpl *t = destination->texture;
-    if (encoder->finished || b == nullptr || b->destroyed || !(b->usage & WGPUBufferUsage_CopySrc) || t == nullptr ||
+    if (encoder->finished || encoder->in_pass || b == nullptr || b->destroyed || !(b->usage & WGPUBufferUsage_CopySrc) || t == nullptr ||
         !(t->usage & WGPUTextureUsage_CopyDst) ||
         !texture_region(*destination, *copySize, r.imageSubresource, r.imageOffset, r.imageExtent) ||
         !buffer_region(source->layout, b->size, t->info, *copySize, true, r))
@@ -636,7 +636,7 @@ extern "C" void wgpuCommandEncoderCopyTextureToBuffer(WGPUCommandEncoder encoder
     VkBufferImageCopy r{};
     WGPUBufferImpl *b = destination->buffer;
     WGPUTextureImpl *t = source->texture;
-    if (encoder->finished || b == nullptr || b->destroyed || !(b->usage & WGPUBufferUsage_CopyDst) || t == nullptr ||
+    if (encoder->finished || encoder->in_pass || b == nullptr || b->destroyed || !(b->usage & WGPUBufferUsage_CopyDst) || t == nullptr ||
         !(t->usage & WGPUTextureUsage_CopySrc) || t->samples > 1 ||
         !texture_region(*source, *copySize, r.imageSubresource, r.imageOffset, r.imageExtent) ||
         !buffer_region(destination->layout, b->size, t->info, *copySize, true, r))
@@ -661,7 +661,7 @@ extern "C" void wgpuCommandEncoderCopyTextureToTexture(WGPUCommandEncoder encode
     VkImageSubresourceLayers dst_sub{};
     VkOffset3D dst_offset{};
     WGPUTextureImpl *s = source->texture, *d = destination->texture;
-    if (encoder->finished || s == nullptr || d == nullptr || !(s->usage & WGPUTextureUsage_CopySrc) ||
+    if (encoder->finished || encoder->in_pass || s == nullptr || d == nullptr || !(s->usage & WGPUTextureUsage_CopySrc) ||
         !(d->usage & WGPUTextureUsage_CopyDst) || s->samples != d->samples ||
         s->info->block_bytes != d->info->block_bytes ||
         !texture_region(*source, *copySize, r.srcSubresource, r.srcOffset, r.extent) ||

@@ -18,7 +18,8 @@ out=/cache/build/webgpu-layer-check
 mkdir -p "$out"
 sources=(/src/ps5/webgpu/src/vk.cpp /src/ps5/webgpu/src/instance.cpp /src/ps5/webgpu/src/device.cpp
          /src/ps5/webgpu/src/buffer.cpp /src/ps5/webgpu/src/surface.cpp /src/ps5/webgpu/src/texture.cpp
-         /src/ps5/webgpu/src/shader.cpp /src/ps5/tint_compile.cpp)
+         /src/ps5/webgpu/src/shader.cpp /src/ps5/webgpu/src/bindgroup.cpp /src/ps5/webgpu/src/pipeline.cpp
+         /src/ps5/tint_compile.cpp)
 # Tint, for shader modules: its headers with the definitions Tint's own build uses (as scripts/build_full.sh), and the
 # host build's libraries (scripts/setup_tint.sh host); the PS5 compile below uses the same headers.
 [[ -f /cache/build/tint-host/src/tint/libtint_api.a ]] || { echo "run scripts/setup_tint.sh host first" >&2; exit 2; }
@@ -66,6 +67,10 @@ clang++ "${flags[@]}" /src/tools/webgpu-layer-check/main.cpp "${nb_objs[@]}" "${
 "$out/check-no-barriers" > "$out/no-barriers.log" 2>&1 || true
 hazards=$(grep -c 'SYNC-HAZARD' "$out/no-barriers.log" || true)
 [[ $hazards -gt 0 ]] || { echo "synchronization validation missed a build with no barriers: it proves nothing" >&2; exit 1; }
+# The validation layer stops repeating a message after a few, so the count does not grow with the checks: the compute
+# passes are proven by name instead.
+grep -q 'vkCmdDispatch' "$out/no-barriers.log" \
+    || { echo "synchronization validation reported no hazard at a dispatch without barriers" >&2; exit 1; }
 echo "validation layer loaded, synchronization validation on: no messages (a build with no barriers draws $hazards hazard reports)"
 
 # For the PS5: the full-route compiler, RADV's Vulkan headers.

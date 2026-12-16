@@ -268,12 +268,16 @@ extern "C" WGPUFuture wgpuInstanceRequestAdapter(WGPUInstance instance, WGPURequ
         a->instance = Ref<WGPUInstanceImpl>(instance);
         a->physical = physical;
         vk.vkGetPhysicalDeviceProperties(physical, &a->properties);
+        VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
         VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
         VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        const bool is13 = a->properties.apiVersion >= VK_API_VERSION_1_3;
+        v12.pNext = is13 ? &v13 : nullptr;
         f2.pNext = &v12;
         vk.vkGetPhysicalDeviceFeatures2(physical, &f2);
         a->features = f2.features;
         a->timeline_semaphores = v12.timelineSemaphore == VK_TRUE;
+        a->dynamic_rendering = is13 && v13.dynamicRendering == VK_TRUE;
         uint32_t families = 0;
         vk.vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, nullptr);
         std::vector<VkQueueFamilyProperties> props(families);
@@ -284,8 +288,8 @@ extern "C" WGPUFuture wgpuInstanceRequestAdapter(WGPUInstance instance, WGPURequ
                 a->queue_family = i;
                 break;
             }
-        if (a->queue_family == UINT32_MAX || !a->timeline_semaphores ||
-            a->properties.apiVersion < VK_API_VERSION_1_2)
+        // Vulkan 1.3's dynamic rendering: WebGPU render passes map onto it directly (RADV on the PS5 has Vulkan 1.4).
+        if (a->queue_family == UINT32_MAX || !a->timeline_semaphores || !a->dynamic_rendering)
         {
             release(a);
             continue;
