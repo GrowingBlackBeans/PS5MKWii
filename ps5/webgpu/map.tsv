@@ -1,0 +1,76 @@
+# Option A: every WebGPU call aurora's renderer makes, and what our translation layer does for it on Vulkan (RADV).
+# scripts/aurora_webgpu_calls.sh lists the calls from aurora's compiled code (build/webgpu/calls.tsv) and fails if
+# any call has no row here. A call may match an exact row or a pattern row (* = any text).
+# size: S = one or two Vulkan calls, M = needs our own bookkeeping, L = a small subsystem of its own.
+# call	area	size	vulkan	note
+wgpuCreateInstance	setup	S	vk_icdGetInstanceProcAddr, vkCreateInstance	No loader on the PS5: RADV is linked in, as in Spike 2
+wgpuInstanceRequestAdapter	setup	S	vkEnumeratePhysicalDevices	One GPU; the callback fires inside the call
+wgpuAdapterGetInfo	setup	S	vkGetPhysicalDeviceProperties	Vendor, device and backend names for the log
+wgpuAdapterGetLimits	setup	S	VkPhysicalDeviceLimits	Report aurora's needs: maxImmediateSize 64, 2 storage buffers per stage
+wgpuAdapterGetFeatures	setup	S	vkGetPhysicalDeviceFeatures2	Report BC, DualSourceBlending, TextureComponentSwizzle, CoreFeaturesAndLimits, ImplicitDeviceSynchronization; not ASTC or ETC2 (AMD has neither; aurora falls back)
+wgpuAdapterHasFeature	setup	S	(same table as GetFeatures)
+wgpuAdapterRequestDevice	setup	M	vkCreateDevice, vkGetDeviceQueue	Enable dualSrcBlend and textureCompressionBC; also create our command pools, fence timeline and descriptor pools
+wgpuDeviceGetLimits	setup	S	(limits chosen at RequestDevice)
+wgpuDeviceGetQueue	setup	S	(the one queue)	One graphics+compute queue
+wgpuDeviceSetLoggingCallback	setup	S	(keep the callback)	Our layer's own warnings go to it; nothing that identifies a player
+dawn::native::DawnInstanceDescriptor::DawnInstanceDescriptor	setup	S	(nothing)	Dawn-only: carries Dawn toggles and the log callback; we accept and ignore the toggles
+wgpuInstanceCreateSurface	present	S	VK_KHR_display: vkCreateDisplayPlaneSurfaceKHR	As Spike 2 part A; SDL's window is not used for the picture
+wgpuSurfaceGetCapabilities	present	S	vkGetPhysicalDeviceSurfaceCapabilitiesKHR, ...PresentModesKHR	Offer BGRA8Unorm and the present modes RADV reports
+wgpuSurfaceConfigure	present	M	vkCreateSwapchainKHR	Recreate on change; aurora picks Mailbox, then Immediate, then Fifo: we decide what PS5 pacing wants (see Spike 2 frame times)
+wgpuSurfaceUnconfigure	present	S	vkDestroySwapchainKHR	After the queue is idle
+wgpuSurfaceGetCurrentTexture	present	M	vkAcquireNextImageKHR	Wrap the swapchain image as a Texture; acquire semaphore joins the next submit
+wgpuSurfacePresent	present	S	vkQueuePresentKHR	Waits on the last submit's semaphore
+wgpuDeviceCreateBuffer	resources	M	vkCreateBuffer + memory from our allocator	Sub-allocate from big blocks; MapRead/MapWrite buffers live in host-visible memory; mappedAtCreation supported
+wgpuBufferGetMappedRange	resources	S	(pointer into the persistently mapped block)
+wgpuBufferGetConstMappedRange	resources	S	(same, read-only)
+wgpuBufferMapAsync	sync	M	(fence of the last submit that used the buffer)	Callback mode AllowSpontaneous: may fire on any thread once that fence signals; read-back memory needs vkInvalidateMappedMemoryRanges unless coherent
+wgpuBufferUnmap	resources	S	(nothing, or vkFlushMappedMemoryRanges)	Memory stays mapped; Unmap only ends the CPU's turn
+wgpuBufferDestroy	lifetime	S	(deferred destroy)	Used only by ImGui's backend
+wgpuDeviceCreateTexture	resources	M	vkCreateImage + memory	2D only; formats map one to one: RGBA8, BGRA8, R8, RG8, R32F, R16Sint, RGB10A2, Depth32F, Depth24Plus (as D32), Stencil8, BC1-7; track each image's layout for barriers
+wgpuTextureCreateView	resources	S	vkCreateImageView	Component swizzle maps straight to VkComponentMapping
+wgpuTextureGetWidth	resources	S	(stored size)
+wgpuTextureGetHeight	resources	S	(stored size)
+wgpuTextureGetFormat	resources	S	(stored format)
+wgpuDeviceCreateSampler	resources	S	vkCreateSampler	Cache identical samplers
+wgpuQueueWriteBuffer	sync	M	staging ring + vkCmdCopyBuffer	Copy recorded ahead of the next submit, as WebGPU orders it
+wgpuQueueWriteTexture	sync	M	staging ring + vkCmdCopyBufferToImage	Used only by ImGui's backend
+wgpuDeviceCreateShaderModule	pipelines	L	Tint (WGSL to SPIR-V, on the console) + vkCreateShaderModule	Spike 2 part C runs this exact path; per entry point, because Tint writes one module per entry point; add a disk cache keyed on the WGSL hash
+wgpuDeviceCreateBindGroupLayout	pipelines	S	vkCreateDescriptorSetLayout	Buffer, sampler and texture bindings only; no storage textures
+wgpuDeviceCreatePipelineLayout	pipelines	S	vkCreatePipelineLayout	Add the push-constant range that immediates use
+wgpuDeviceCreateRenderPipeline	pipelines	L	vkCreateGraphicsPipelines	Translate blend (including dual-source), depth, stencil, cull, topology; dynamic rendering or a cached render pass; VkPipelineCache saved to disk; immediates become push constants (Spike 2 part B)
+wgpuDeviceCreateComputePipeline	pipelines	S	vkCreateComputePipelines	For the read-back and depth-peek passes
+wgpuDeviceCreateBindGroup	pipelines	M	vkAllocateDescriptorSets + vkUpdateDescriptorSets	Many per frame: allocate from per-frame pools reset at frame end, or use push descriptors
+wgpuDeviceCreateCommandEncoder	recording	M	vkAllocateCommandBuffers + vkBeginCommandBuffer	One command buffer per encoder from a per-thread pool
+wgpuCommandEncoderBeginRenderPass	recording	M	vkCmdBeginRendering (or vkCmdBeginRenderPass)	Plus layout barriers for every attachment; load/store and clear values map straight
+wgpuCommandEncoderBeginComputePass	recording	S	(nothing; compute is recorded inline)	Barriers before and after
+wgpuCommandEncoderCopyBufferToBuffer	recording	S	vkCmdCopyBuffer
+wgpuCommandEncoderCopyBufferToTexture	recording	S	vkCmdCopyBufferToImage	Plus a layout barrier
+wgpuCommandEncoderCopyTextureToBuffer	recording	S	vkCmdCopyImageToBuffer	Plus a layout barrier; how GX copies come back to the game
+wgpuCommandEncoderCopyTextureToTexture	recording	S	vkCmdCopyImage	Plus layout barriers
+wgpuCommandEncoderFinish	recording	S	vkEndCommandBuffer
+wgpuRenderPassEncoderEnd	recording	S	vkCmdEndRendering
+wgpuRenderPassEncoderSetPipeline	recording	S	vkCmdBindPipeline
+wgpuRenderPassEncoderSetBindGroup	recording	S	vkCmdBindDescriptorSets	Dynamic offsets carry over as they are
+wgpuRenderPassEncoderSetImmediates	recording	S	vkCmdPushConstants	Aurora's 64-byte per-draw block
+wgpuRenderPassEncoderSetIndexBuffer	recording	S	vkCmdBindIndexBuffer
+wgpuRenderPassEncoderSetVertexBuffer	recording	S	vkCmdBindVertexBuffers	Used only by ImGui's backend; GX shaders fetch vertices from storage buffers
+wgpuRenderPassEncoderSetViewport	recording	S	vkCmdSetViewport	Flip Y with a negative height (WebGPU's clip space points y up, Vulkan's down), as Dawn's own Vulkan backend does
+wgpuRenderPassEncoderSetScissorRect	recording	S	vkCmdSetScissor
+wgpuRenderPassEncoderSetBlendConstant	recording	S	vkCmdSetBlendConstants
+wgpuRenderPassEncoderDraw	recording	S	vkCmdDraw
+wgpuRenderPassEncoderDrawIndexed	recording	S	vkCmdDrawIndexed
+wgpuRenderPassEncoderPushDebugGroup	recording	S	vkCmdBeginDebugUtilsLabelEXT, or nothing	Only if RADV exposes debug utils on the PS5
+wgpuRenderPassEncoderPopDebugGroup	recording	S	vkCmdEndDebugUtilsLabelEXT, or nothing
+wgpuRenderPassEncoderInsertDebugMarker	recording	S	vkCmdInsertDebugUtilsLabelEXT, or nothing
+wgpuComputePassEncoderSetPipeline	recording	S	vkCmdBindPipeline
+wgpuComputePassEncoderSetBindGroup	recording	S	vkCmdBindDescriptorSets
+wgpuComputePassEncoderDispatchWorkgroups	recording	S	vkCmdDispatch
+wgpuComputePassEncoderEnd	recording	S	(barrier)
+wgpuQueueSubmit	sync	M	vkQueueSubmit + timeline fence value	Under the device lock; also flushes pending WriteBuffer copies first
+wgpuQueueOnSubmittedWorkDone	sync	S	(callback when the current fence value signals)
+wgpuInstanceWaitAny	sync	M	vkWaitSemaphores (timeline) with timeout	Aurora waits up to 1-5 s on device creation and on a full GPU flush
+wgpuInstanceProcessEvents	sync	M	vkGetSemaphoreCounterValue, then fire due callbacks	Also runs deferred destroys whose fence has passed
+wgpuDeviceTick	sync	S	(same as ProcessEvents)	Dawn-only
+wgpu*AddRef	lifetime	M	(reference count)	Every object is counted, as in WebGPU; 35 such calls
+wgpu*Release	lifetime	M	(count down; at zero, destroy once the GPU is done with it)	Destruction waits for the fence of the last submit that used the object
+wgpu*FreeMembers	lifetime	S	(free the arrays we handed out)	Adapter info, feature list, surface capabilities
