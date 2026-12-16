@@ -21,4 +21,19 @@ void initialize();
 
 // Compiles one entry point of a WGSL module. Returns false and sets `error` on failure.
 bool wgsl_to_spirv(std::string_view wgsl, const char *entry_point, std::vector<uint32_t> &spirv, std::string &error);
+
+// Every entry point of a WGSL module, each compiled to its own SPIR-V, from one parse.
+enum class Stage
+{
+    vertex,
+    fragment,
+    compute
+};
+struct EntryPoint
+{
+    std::string name;
+    Stage stage = Stage::vertex;
+    std::vector<uint32_t> spirv;
+};
+bool wgsl_to_spirv_all(std::string_view wgsl, std::vector<EntryPoint> &entry_points, std::string &error);
 } // namespace mkw::tint_compile

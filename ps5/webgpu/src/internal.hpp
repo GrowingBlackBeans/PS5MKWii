@@ -83,6 +83,8 @@ namespace ps5wgpu
     X(vkCreateImageView)                                                                                             \
     X(vkDestroyImageView)                                                                                            \
     X(vkCreateSampler)                                                                                               \
+    X(vkCreateShaderModule)                                                                                          \
+    X(vkDestroyShaderModule)                                                                                         \
     X(vkDestroySampler)                                                                                              \
     X(vkCmdCopyBufferToImage)                                                                                        \
     X(vkCmdCopyImageToBuffer)                                                                                        \
@@ -355,6 +357,25 @@ struct WGPUSamplerImpl : ps5wgpu::Object
 {
     ps5wgpu::Ref<WGPUDeviceImpl> device;
     VkSampler sampler = VK_NULL_HANDLE; // owned by the device's cache
+};
+
+// A WGSL module, compiled by Tint when it is made: one Vulkan shader module per entry point, as Vulkan pipelines take
+// them. A module whose WGSL fails to compile is still made, as in Dawn, but marked invalid: the error is reported once,
+// and any pipeline made from it fails.
+struct WGPUShaderModuleImpl : ps5wgpu::Object
+{
+    struct Entry
+    {
+        std::string name;
+        VkShaderStageFlagBits stage = VK_SHADER_STAGE_VERTEX_BIT;
+        VkShaderModule module = VK_NULL_HANDLE;
+    };
+    ps5wgpu::Ref<WGPUDeviceImpl> device;
+    bool valid = false;
+    std::vector<Entry> entries;
+    // The entry point a pipeline names (null name: the module's only one of `stage`), or null.
+    const Entry *find(const char *name, size_t length, VkShaderStageFlagBits stage) const;
+    ~WGPUShaderModuleImpl() override;
 };
 
 namespace ps5wgpu

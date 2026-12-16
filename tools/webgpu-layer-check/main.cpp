@@ -8,7 +8,11 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <dirent.h>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -105,6 +109,39 @@ std::vector<uint8_t> bytes_pattern(size_t n, uint32_t seed)
     for (size_t i = 0; i < n; ++i)
         v[i] = static_cast<uint8_t>((i * 31 + seed * 7) & 0xFF);
     return v;
+}
+// A shader of the shapes aurora's use: immediates (push constants), uniform and storage buffers, a texture with a
+// sampler, vertex and fragment entry points; and a compute entry point in its own module.
+constexpr const char *kRenderWgsl = R"(
+struct Immediate { colour: vec4f, index: u32 };
+var<immediate> imm: Immediate;
+struct Uniforms { scale: vec2f };
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var<storage, read> positions: array<vec2f>;
+@group(1) @binding(0) var tex: texture_2d<f32>;
+@group(1) @binding(1) var samp: sampler;
+struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
+  let p = positions[i + imm.index] * uniforms.scale;
+  return VsOut(vec4f(p, 0.0, 1.0), p * 0.5 + 0.5);
+}
+@fragment fn fs_main(v: VsOut) -> @location(0) vec4f {
+  return textureSample(tex, samp, v.uv) * imm.colour;
+}
+)";
+constexpr const char *kComputeWgsl = R"(
+@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+@compute @workgroup_size(64) fn cs_main(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x < arrayLength(&data)) { data[id.x] = data[id.x] * 2u; }
+}
+)";
+
+wgpu::ShaderModule wgsl_module(const wgpu::Device &device, const std::string &code)
+{
+    wgpu::ShaderSourceWGSL source;
+    source.code = code.c_str();
+    wgpu::ShaderModuleDescriptor d{.nextInChain = &source};
+    return device.CreateShaderModule(&d);
 }
 } // namespace
 
@@ -495,7 +532,47 @@ int main()
         check(g_errors.load() == before + 1, "an encoder copy with rows not 256 bytes apart reports one validation error");
     }
 
-    check(g_errors.load() == 2, "no error reported but the two deliberate ones");
+    // ---- shader modules ----
+    {
+        int before = g_errors.load();
+        wgpu::ShaderModule render = wgsl_module(device, kRenderWgsl);
+        wgpu::ShaderModule compute = wgsl_module(device, kComputeWgsl);
+        check(render && compute && g_errors.load() == before,
+              "WGSL with immediates, buffers, a texture and sampler, and a compute shader: compiled, no error");
+
+        // aurora's own GX shaders, as its shader generator writes them.
+        int files = 0, quiet = 0;
+        const char *dir = std::getenv("PS5WGPU_WGSL_DIR");
+        if (DIR *d = dir != nullptr ? opendir(dir) : nullptr)
+        {
+            while (const dirent *e = readdir(d))
+            {
+                const std::string name = e->d_name;
+                if (name.size() < 5 || name.substr(name.size() - 5) != ".wgsl")
+                    continue;
+                std::ifstream in(std::string(dir) + "/" + name);
+                std::stringstream text;
+                text << in.rdbuf();
+                ++files;
+                before = g_errors.load();
+                wgpu::ShaderModule m = wgsl_module(device, text.str());
+                if (m && g_errors.load() == before)
+                    ++quiet;
+                else
+                    std::printf("     %s did not compile\n", name.c_str());
+            }
+            closedir(d);
+        }
+        std::printf("     %d of aurora's GX shaders\n", files);
+        check(files > 0 && quiet == files, "every aurora GX shader compiles through Tint into Vulkan shader modules");
+
+        before = g_errors.load();
+        wgpu::ShaderModule broken = wgsl_module(device, "@fragment fn fs_main() -> @location(0) vec4f { return nope; }");
+        check(broken && g_errors.load() == before + 1,
+              "WGSL that does not compile: one validation error, and still a module object (as in Dawn)");
+    }
+
+    check(g_errors.load() == 3, "no error reported but the three deliberate ones");
     queue = nullptr;
     device = nullptr;
     check(g_lost_destroyed.load() == 1, "releasing the device reports it lost with reason Destroyed");
