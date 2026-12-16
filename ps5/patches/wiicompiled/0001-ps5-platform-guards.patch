@@ -1,0 +1,68 @@
+--- a/runtime/include/isa/ppc_isa_config.h
++++ b/runtime/include/isa/ppc_isa_config.h
+@@ -57,7 +57,8 @@
+ #define MKW_PPC_COLD __attribute__((cold))
+ 
+ // Only leaf helpers can preserve vectors. Calls may clear the upper YMM lanes.
+-#if defined(__x86_64__) && defined(__clang__)
++// PS5MKWii: the PS5 compiler target accepts only the C calling convention, so these cold helpers use it there.
++#if defined(__x86_64__) && defined(__clang__) && !defined(__PROSPERO__)
+ #define MKW_PPC_COLD_PRESERVE MKW_PPC_NO_INLINE MKW_PPC_COLD __attribute__((preserve_most))
+ #define MKW_PPC_COLD_LEAF MKW_PPC_NO_INLINE MKW_PPC_COLD __attribute__((preserve_all))
+ #else
+--- a/runtime/include/runtime_config.h
++++ b/runtime/include/runtime_config.h
+@@ -161,8 +161,8 @@
+ inline bool IsSupportedGraphicsApi(std::string_view value) {
+ #if defined(__APPLE__)
+     static constexpr std::array<std::string_view, 2> values{"auto", "metal"};
+-// only vulkan for linux
+-#elif defined(__linux__)
++// only vulkan for linux (PS5MKWii: and the PS5)
++#elif defined(__linux__) || defined(__PROSPERO__)
+     static constexpr std::array<std::string_view, 2> values{"auto", "vulkan"};
+ #elif defined(_WIN32)
+     static constexpr std::array<std::string_view, 3> values{"auto", "d3d12", "vulkan"};
+--- a/runtime/src/guest_flat_memory.cpp
++++ b/runtime/src/guest_flat_memory.cpp
+@@ -33,6 +33,10 @@
+ #include <fcntl.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
++// PS5MKWii: the PS5, like FreeBSD, has no MAP_NORESERVE. A PROT_NONE anonymous reservation commits nothing there.
++#if defined(__PROSPERO__) && !defined(MAP_NORESERVE)
++#define MAP_NORESERVE 0
++#endif
+ #endif
+ 
+ namespace GuestFlat {
+--- a/runtime/src/hle/net/network_internal.h
++++ b/runtime/src/hle/net/network_internal.h
+@@ -51,6 +51,7 @@
+ #else
+ #include <arpa/inet.h>
+ #include <cerrno>
++#include <netinet/in.h> // PS5MKWii: sockaddr_in; Linux's arpa/inet.h brings it in, the PS5's does not
+ #include <fcntl.h>
+ #include <netdb.h>
+ #include <poll.h>
+--- a/runtime/src/host_context.cpp
++++ b/runtime/src/host_context.cpp
+@@ -14,7 +14,7 @@
+ 
+ extern "C" void mkw_co_switch(void** targetSp, void** sourceSp);
+ extern "C" void* mkw_co_init(void* stackTop, void (*entry)(void*), void* argument);
+-#elif defined(__linux__) || (defined(__APPLE__) && defined(__x86_64__))
++#elif defined(__linux__) || defined(__PROSPERO__) || (defined(__APPLE__) && defined(__x86_64__))
+ #include <libco.h>
+ 
+ #include <cstdlib>
+@@ -158,7 +158,7 @@
+     g_current = source;
+ }
+ 
+-#elif defined(__linux__) || (defined(__APPLE__) && defined(__x86_64__))
++#elif defined(__linux__) || defined(__PROSPERO__) || (defined(__APPLE__) && defined(__x86_64__))
+ 
+ namespace {
+ struct Context {

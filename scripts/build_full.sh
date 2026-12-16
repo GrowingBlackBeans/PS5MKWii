@@ -8,6 +8,7 @@
 #   upstream_sources.txt   files of third_party/wiicompiled copied unchanged onto the include path
 #   vulkan                 (empty file) link RADV and the AGC import stubs
 #   shaders/*.vert|frag|comp  GLSL compiled to SPIR-V arrays in shaders.h (needs the vulkan marker)
+#   prebuild.sh            sourced before compiling; may add to the objects array
 # It includes "common/..." to get apps/common.
 #
 # The recipe is PS5_Vulkan's (tools/build-radv-title.sh, tools/radv-link.sh, Copyright (C) 2026 Mihawk-99,
@@ -78,6 +79,12 @@ if $vulkan && compgen -G "/src/$dir/shaders/*" > /dev/null; then
 fi
 
 objects=()
+# An app may make objects of its own: its prebuild.sh is sourced here, with cc, $work, $pv, $sdk_root and this
+# objects array (spikes/platform-tests builds WiiCompiled's platform tests this way).
+if [[ -f /src/$dir/prebuild.sh ]]; then
+    # shellcheck source=/dev/null
+    source "/src/$dir/prebuild.sh"
+fi
 while IFS= read -r -d '' s; do
     rel=${s#"$work/"}; o=$work/obj/${rel//\//_}.o
     case $s in

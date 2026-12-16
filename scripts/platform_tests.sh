@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# WiiCompiled's own platform tests (MKW_PLATFORM_TESTS_ONLY), built for the PS5 on the full route as one app,
+# spikes/platform-tests (PPSA98634). Inside the container:
+#   scripts/dock.sh scripts/setup_vulkan.sh        (once)
+#   scripts/dock.sh scripts/platform_tests.sh
+#
+# 1 runs the tests natively on the build machine first, as upstream does (they must pass there), then again as
+#   one program through our harness (tools/platform-tests-host), which must not change any result;
+# 2 stages a copy of WiiCompiled's runtime with our patches (ps5/patches/wiicompiled) and configures it as x86_64 Linux, the nearest target upstream knows, only so CMake describes
+#   each test (file API); nothing is built there;
+# 3 turns that into a plan (scripts/platform_tests_plan.py) and builds the app with scripts/build_full.sh, whose
+#   prebuild step compiles every test for the PS5 (scripts/platform_tests_build.py).
+set -euo pipefail
+[[ -f /.dockerenv ]] || { echo "run inside the container: scripts/dock.sh scripts/platform_tests.sh" >&2; exit 2; }
+runtime=/src/third_party/wiicompiled/runtime
+common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+        -DMKW_PLATFORM_TESTS_ONLY=ON -DMKW_BUILD_PRODUCTS=OFF)
+
+host=/cache/build/wc-tests-host
+rm -rf "$host"; mkdir -p "$host/.cmake/api/v1/query"
+touch "$host/.cmake/api/v1/query/codemodel-v2"
+cmake -S "$runtime" -B "$host" "${common[@]}" > "$host.configure.log" 2>&1 || { tail -20 "$host.configure.log" >&2; exit 1; }
+ninja -C "$host" > "$host.build.log" 2>&1 || { grep -E 'error|FAILED' "$host.build.log" | head -20 >&2; exit 1; }
+(cd "$host" && ctest --output-on-failure -j8 > "$host.ctest.log" 2>&1) || { tail -30 "$host.ctest.log" >&2; exit 1; }
+echo "build machine: $(grep -E 'tests passed' "$host.ctest.log")"
+
+# The same tests through our one-program harness, still on the build machine: they must pass here too.
+hw=/cache/build/wc-tests-harness
+rm -rf "$hw"; mkdir -p "$hw/gen"
+python3 -I /src/scripts/platform_tests_plan.py "$host" "$host/plan.json"
+mapfile -t harness_objects < <(python3 -I /src/scripts/platform_tests_build.py "$host/plan.json" "$hw" host - 2> "$hw.log")
+clang++ -std=c++17 -O1 -I "$hw/gen" /src/tools/platform-tests-host/main.cpp "${harness_objects[@]}" -lpthread \
+    -o "$hw/platform-tests-host"
+(cd "$hw" && TMPDIR=$hw timeout 300 ./platform-tests-host > "$hw.run.log" 2>&1) || { grep -E '^(FAIL|NOT BUILT)' "$hw.run.log" >&2; exit 1; }
+tail -1 "$hw.run.log"
+
+# The PS5 build uses a staged copy of WiiCompiled with our patches applied (ps5/patches/wiicompiled/*.patch);
+# upstream's checkout stays untouched, and the native run above used it as is.
+stage=/cache/stage/wiicompiled
+rm -rf "$stage"; mkdir -p "$stage"
+rsync -a --delete /src/third_party/wiicompiled/runtime "$stage/"
+for p in /src/ps5/patches/wiicompiled/*.patch; do
+    (cd "$stage" && git apply -p1 "$p")
+done
+runtime=$stage/runtime
+
+x64=/cache/build/wc-tests-x64
+rm -rf "$x64"; mkdir -p "$x64/.cmake/api/v1/query"
+touch "$x64/.cmake/api/v1/query/codemodel-v2"
+# Threads and pthread.h are pre-answered: the arm64 container has no x86_64 C library to probe, and the PS5's
+# libc++ and libps5platform provide them.
+cmake -S "$runtime" -B "$x64" "${common[@]}" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
+    -DCMAKE_C_COMPILER_TARGET=x86_64-linux-gnu -DCMAKE_CXX_COMPILER_TARGET=x86_64-linux-gnu \
+    -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_HAVE_LIBC_PTHREAD=1 \
+    > "$x64.configure.log" 2>&1 || { tail -20 "$x64.configure.log" >&2; exit 1; }
+python3 -I /src/scripts/platform_tests_plan.py "$x64" "$x64/plan.json"
+
+PLATFORM_TESTS_PLAN=$x64/plan.json /src/scripts/build_full.sh spikes/platform-tests
