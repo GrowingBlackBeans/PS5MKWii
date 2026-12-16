@@ -1,0 +1,173 @@
+--- a/runtime/include/guest_abi/flat_memory.h
++++ b/runtime/include/guest_abi/flat_memory.h
+@@ -11,7 +11,11 @@
+ // of a global.
+ inline constexpr uint64_t kGuestSpaceSize = 0x1'0000'0000ull;
+ inline constexpr size_t kGuestPageSize = 0x1000;
+-#if defined(__x86_64__)
++#if defined(__x86_64__) && defined(__PROSPERO__)
++// PS5MKWii: the PS5 reserves address space with sceKernelReserveVirtualRange, which refuses 16 TiB but
++// places the guest space exactly at 512 GiB (Spike 1b, firmware 13.60) - the value Apple Silicon uses below.
++inline constexpr uintptr_t kFixedFlatGuestBase = 0x0000'0080'0000'0000ull;
++#elif defined(__x86_64__)
+ // 16 TiB: clear of the Windows ASan shadow (32 TiB) and of the usual image/heap
+ // placement.
+ inline constexpr uintptr_t kFixedFlatGuestBase = 0x0000'1000'0000'0000ull;
+@@ -46,7 +50,8 @@
+ // fold this to a compile-time false: it appears in every flat access and must
+ // not become a hot-path load. Only AArch64, where the page size is a kernel
+ // configuration (4/16/64 KiB), has to probe it at runtime.
+-#if defined(_WIN32) || defined(__x86_64__)
++// PS5MKWii: the PS5 is x86-64 with 16 KiB pages, so it probes like AArch64 (and takes the checked path).
++#if (defined(_WIN32) || defined(__x86_64__)) && !defined(__PROSPERO__)
+ #define MKW_GUEST_FLAT_FIXED_PAGE_SIZE 1
+ #endif
+ 
+--- a/runtime/src/guest_flat_memory.cpp
++++ b/runtime/src/guest_flat_memory.cpp
+@@ -38,6 +38,12 @@
+ #define MAP_NORESERVE 0
+ #endif
+ #endif
++#if defined(__PROSPERO__)
++// PS5MKWii: the PS5 route (Spike 1b). Plain mmap draws on the app's 448 MiB "flexible" budget, which cannot hold the
++// 4 GiB reservation; instead the guest space is reserved address space only (sceKernelReserveVirtualRange) and every
++// backing store is direct memory, mapped at fixed addresses inside it and once more as the host view.
++#include <ps5platform/kernel.h>
++#endif
+ 
+ namespace GuestFlat {
+ #if !defined(MKW_GUEST_FLAT_FIXED_PAGE_SIZE)
+@@ -71,8 +77,13 @@
+ #if !defined(MKW_GUEST_FLAT_FIXED_PAGE_SIZE)
+ size_t HostPageSize()
+ {
++#if defined(__PROSPERO__)
++    // The kernel's page, as the PS5 SDK states it; protection works on whole 16 KiB pages.
++    return PS5_KERNEL_PAGE_SIZE;
++#else
+     const long size = sysconf(_SC_PAGESIZE);
+     return size > 0 ? static_cast<size_t>(size) : kGuestPageSize;
++#endif
+ }
+ #endif
+ 
+@@ -130,6 +141,8 @@
+ struct Section {
+ #if defined(_WIN32)
+     HANDLE handle = nullptr;
++#elif defined(__PROSPERO__)
++    int64_t direct = -1;  // start of the section's direct memory
+ #else
+     int fd = -1;
+ #endif
+@@ -206,6 +219,32 @@
+     return (value + alignment - 1u) & ~(alignment - 1u);
+ }
+ 
++#if defined(__PROSPERO__)
++// The sce calls report a result code, not errno.
++std::string SceErrorText(const char* what, int32_t result) {
++    std::ostringstream oss;
++    oss << what << " failed (result 0x" << std::hex << static_cast<uint32_t>(result) << ")";
++    return oss.str();
++}
++
++// A block of zeroed direct memory, mapped at `at` (MAP_FIXED, inside the reservation) with `protection`.
++bool CommitDirectBlock(uint8_t* at, uint64_t size, int protection) {
++    int64_t direct = 0;
++    if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), static_cast<size_t>(size),
++                                      kAllocationGranularity, PS5_KERNEL_DIRECT_TYPE_CPU, &direct) != 0) {
++        return false;
++    }
++    void* mapped = at;
++    if (sceKernelMapDirectMemory(&mapped, static_cast<size_t>(size), PROT_READ | PROT_WRITE, MAP_FIXED, direct,
++                                 kAllocationGranularity) != 0 || mapped != at) {
++        sceKernelReleaseDirectMemory(direct, static_cast<size_t>(size));
++        return false;
++    }
++    std::memset(at, 0, static_cast<size_t>(size));  // direct memory is not promised to start zeroed
++    return protection == (PROT_READ | PROT_WRITE) || mprotect(at, static_cast<size_t>(size), protection) == 0;
++}
++#endif
++
+ std::string LastErrorText(const char* what) {
+     std::ostringstream oss;
+ #if defined(_WIN32)
+@@ -278,6 +317,19 @@
+             "The flat guest reservation did not land on the fixed base the translated code was "
+             "compiled against.");
+     }
++#elif defined(__PROSPERO__)
++    void* reserved = reinterpret_cast<void*>(kFixedFlatGuestBase);
++    const int32_t result = sceKernelReserveVirtualRange(&reserved, kGuestSpaceSize + kAllocationGranularity, 0,
++                                                        kAllocationGranularity);
++    if (result != 0 || reserved != reinterpret_cast<void*>(kFixedFlatGuestBase)) {
++        if (result == 0) sceKernelMunmap(reserved, kGuestSpaceSize + kAllocationGranularity);
++        std::ostringstream oss;
++        oss << "Unable to reserve the 4 GiB flat guest address space at 0x" << std::hex << kFixedFlatGuestBase
++            << " (result 0x" << static_cast<uint32_t>(result) << ", landed at 0x"
++            << reinterpret_cast<uintptr_t>(reserved) << "). The translated code addresses guest memory "
++               "through this fixed base, so it cannot fall back to another one.";
++        throw std::runtime_error(oss.str());
++    }
+ #else
+     void* requested = reinterpret_cast<void*>(kFixedFlatGuestBase);
+ 
+@@ -341,6 +393,19 @@
+             << " (GetLastError=" << GetLastError() << ")";
+         throw std::runtime_error(oss.str());
+     }
++#elif defined(__PROSPERO__)
++    // MAP_FIXED over our own reservation, as the POSIX path below; the same direct memory is also the host view.
++    void* view = target;
++    const int32_t result = sceKernelMapDirectMemory(&view, static_cast<size_t>(mappedSize), PROT_READ | PROT_WRITE,
++                                                    MAP_FIXED, section.direct + static_cast<int64_t>(sectionOffset),
++                                                    kAllocationGranularity);
++    if (result != 0 || view != target) {
++        std::ostringstream oss;
++        oss << "Unable to map guest region 0x" << std::hex << static_cast<int64_t>(guestBase)
++            << " (+0x" << mappedSize << ") into the flat reservation (result 0x"
++            << static_cast<uint32_t>(result) << ")" << std::dec;
++        throw std::runtime_error(oss.str());
++    }
+ #else
+     // MAP_FIXED is safe (and needs no particular kernel version) here specifically because we're
+     // deliberately overwriting a sub-range of the PROT_NONE reservation this module already owns
+@@ -372,6 +437,11 @@
+                                    MEM_RESERVE | MEM_COMMIT | kMemReplacePlaceholder, protection,
+                                    nullptr, 0);
+     return result != nullptr;
++#elif defined(__PROSPERO__)
++    // A reserved range has no memory behind it, so it already faults in both directions: a no-access commit (the
++    // MMIO window) needs nothing. Anything else is a fresh block of zeroed direct memory.
++    if (protection == kProtNone) return true;
++    return CommitDirectBlock(address, size, protection);
+ #else
+     // No separate reserve-vs-commit step is needed: the anonymous PROT_NONE reservation this
+     // range came from is already demand-zero backed, so mprotect() alone both "commits" and
+@@ -676,6 +746,24 @@
+         if (section.hostView == nullptr) {
+             throw std::runtime_error(LastErrorText("MapViewOfFile for the host guest-RAM alias"));
+         }
++#elif defined(__PROSPERO__)
++        // The section is direct memory: the SAME physical pages are mapped twice (here as the host view, and per
++        // region as the guest view), the "one backing store, two VA aliases" of the other platforms.
++        int32_t result = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), static_cast<size_t>(rounded),
++                                                       kAllocationGranularity, PS5_KERNEL_DIRECT_TYPE_CPU,
++                                                       &section.direct);
++        if (result != 0) {
++            throw std::runtime_error(SceErrorText("sceKernelAllocateDirectMemory for guest RAM", result));
++        }
++        void* host = nullptr;
++        result = sceKernelMapDirectMemory(&host, static_cast<size_t>(rounded), PROT_READ | PROT_WRITE, 0,
++                                          section.direct, kAllocationGranularity);
++        if (result != 0 || host == nullptr) {
++            throw std::runtime_error(SceErrorText("sceKernelMapDirectMemory for the host guest-RAM alias", result));
++        }
++        section.hostView = static_cast<uint8_t*>(host);
++        // Direct memory is not promised to start zeroed, as the other platforms' sections are.
++        std::memset(section.hostView, 0, static_cast<size_t>(rounded));
+ #else
+         // The section is an anonymous shared-memory object: the SAME physical pages get mapped
+         // twice below (once here as the always-accessible host view, once per-region as the
