@@ -1,0 +1,151 @@
+--- a/runtime/include/host_file.h
++++ b/runtime/include/host_file.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps5_publish.h"  // PS5MKWii: publishing without link(2)
+ #include <atomic>
+ #include <cerrno>
+ #include <chrono>
+@@ -82,8 +83,15 @@
+         return MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
+ #else
+         if (replace) return ::rename(temporary.c_str(), target.c_str()) == 0;
++#if defined(MKW_NO_HARD_LINKS)
++        // PS5MKWii: no link(2) on the PS5 (ps5_publish.h). The temporary is renamed onto the target, so it is gone.
++        const int error = Ps5Publish::WithoutReplacing(temporary.c_str(), target.c_str());
++        errno = error;
++        return error == 0;
++#else
+         return ::link(temporary.c_str(), target.c_str()) == 0;
+ #endif
++#endif
+     }
+ };
+ 
+@@ -187,7 +195,9 @@
+     if (!Operations::Close(file) || !Operations::Publish(temporary.path, target, replace)) return false;
+ 
+ #ifndef _WIN32
++#if !defined(MKW_NO_HARD_LINKS)
+     if (!replace && ::unlink(temporary.path.c_str()) != 0) return false;
++#endif
+     temporary.path.clear();
+     // Sync the directory after publishing the complete file.
+     const int directory = ::open(target.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+--- a/runtime/include/nand_settings.h
++++ b/runtime/include/nand_settings.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ps5_publish.h"  // PS5MKWii: publishing without link(2)
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+@@ -218,7 +219,12 @@
+ #ifdef _WIN32
+         published = MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
+ #else
++#if defined(MKW_NO_HARD_LINKS)
++        // PS5MKWii: no link(2) on the PS5 (ps5_publish.h); the losing launcher still finds EEXIST.
++        published = Ps5Publish::WithoutReplacing(temporary.c_str(), path.c_str()) == 0;
++#else
+         published = ::link(temporary.c_str(), path.c_str()) == 0;
++#endif
+ #endif
+     }
+     std::filesystem::remove(temporary, ec);
+--- a/runtime/include/ps5_publish.h
++++ b/runtime/include/ps5_publish.h
+@@ -0,0 +1,51 @@
++#pragma once
++
++// PS5MKWii: publish a file (or folder) without replacing what is already there, and without link(2).
++//
++// WiiCompiled publishes without replacing through link(2): host_file.h's exclusive publication, the first
++// setting.txt in nand_settings.h, and NANDMove's cross-mount copy in nand_api.cpp. On the PS5, link() ends the app
++// (16 Dec 2026, firmware 13.60: PS5MKWii's platform-test run 09), so there the target is first created exclusively as
++// a placeholder (O_EXCL for a file, mkdir for a folder: either fails with EEXIST if anything is there, leaving it
++// untouched, as link does), and the finished file or folder is then renamed over the placeholder (rename(2) replaces
++// a file or an empty folder in one step). Both steps are shown to work on the console (runs 10 and 11). Between them
++// the target exists but is empty; WiiCompiled checks what it reads back, as after any interrupted save.
++//
++// MKW_NO_HARD_LINKS selects this path. The PS5 always does; defining it elsewhere runs the same code (the build
++// machine tests it that way).
++
++#if defined(__PROSPERO__) && !defined(MKW_NO_HARD_LINKS)
++#define MKW_NO_HARD_LINKS 1
++#endif
++
++#if defined(MKW_NO_HARD_LINKS) && !defined(_WIN32)
++#include <cerrno>
++#include <cstdio>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace Ps5Publish {
++
++// 0, or the errno that stopped it (EEXIST: the target was already there and is unchanged).
++inline int WithoutReplacing(const char* from, const char* to, bool directory = false) {
++    if (directory) {
++        if (::mkdir(to, 0700) != 0) return errno;
++    } else {
++        const int placeholder = ::open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
++        if (placeholder < 0) return errno;
++        ::close(placeholder);
++    }
++    if (::rename(from, to) != 0) {
++        const int error = errno;
++        if (directory) {
++            ::rmdir(to);
++        } else {
++            ::unlink(to);
++        }
++        return error;
++    }
++    return 0;
++}
++
++} // namespace Ps5Publish
++#endif
+--- a/runtime/src/hle/storage/nand_api.cpp
++++ b/runtime/src/hle/storage/nand_api.cpp
+@@ -3,6 +3,7 @@
+ // Shared state and helpers live in nand_internal.h.
+ 
+ #include "nand_internal.h"
++#include "ps5_publish.h"  // PS5MKWii: publishing without link(2)
+ 
+ #include <atomic>
+ #include <cerrno>
+@@ -70,6 +71,15 @@
+     }
+     error = std::error_code(errno, std::generic_category());
+     return false;
++#elif defined(MKW_NO_HARD_LINKS)
++    // PS5MKWii: no renameat2 on the PS5; an exclusive mkdir placeholder then rename gives the same no-replace result.
++    const int result = Ps5Publish::WithoutReplacing(from.c_str(), to.c_str(), true);
++    if (result == 0) {
++        error.clear();
++        return true;
++    }
++    error = std::error_code(result, std::generic_category());
++    return false;
+ #else
+     (void)from;
+     (void)to;
+@@ -512,7 +522,13 @@
+             // link(2) and CreateHardLink do not replace an existing destination,
+             // unlike rename(2) on POSIX. Both paths are already on the target
+             // filesystem, so the link is a no-replace publication operation.
++#if defined(MKW_NO_HARD_LINKS)
++            // PS5MKWii: no link(2) on the PS5 (ps5_publish.h).
++            const int result = Ps5Publish::WithoutReplacing(tempHost.c_str(), dstHost.c_str());
++            publishEc = result == 0 ? std::error_code() : std::error_code(result, std::generic_category());
++#else
+             std::filesystem::create_hard_link(tempHost, dstHost, publishEc);
++#endif
+         }
+         if (publishEc) {
+             LogNandError("NANDMove", "failed to publish cross-mount copy: %s",

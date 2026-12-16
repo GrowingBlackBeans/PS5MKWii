@@ -165,6 +165,26 @@ read -ra link_extra <<< "${LINK_EXTRA:-}"
     "$work/obj/app_crt.o" "$work/obj/app_cpp_runtime.o" "${objects[@]}" "${stub_inputs[@]}" \
     ${tint_libs[@]+--start-group "${tint_libs[@]}" --end-group} \
     "${inputs[@]}" --as-needed "$sdk_root"/target/lib/*.so
+# Gate: every function the app imports must be provided by a library it links against (the SDK's system-library
+# stubs, and the app's own stubs). The packaging tool accepts an import nobody provides, which only fails on the console
+# (16 Dec: a --wrap'd lstat whose wrapper was not linked would have shipped that way). Weak imports may stay unresolved.
+unprovided=$(comm -23 \
+    <(llvm-nm-18 -u "$work/llvm-pie.elf" | awk '$1 == "U" { print $2 }' | sort -u) \
+    <(for lib in "$sdk_root"/target/lib/*.so ${stub_inputs[@]+"${stub_inputs[@]}"}; do
+          llvm-nm-18 -D --defined-only "$lib" 2>/dev/null; done | awk '{ print $NF }' | sort -u))
+if [[ -n $unprovided ]]; then
+    echo "these imports are provided by no library the app links against:" >&2
+    printf '  %s\n' $unprovided >&2
+    exit 1
+fi
+# And a --wrap'd call's wrapper is always the app's own: imported, it binds to whatever system module happens to export
+# that name (on 16 Dec an unlinked __wrap_lstat bound to libScePosixForWebKit's, and every check above passed).
+wrappers=$(llvm-nm-18 -u "$work/llvm-pie.elf" | awk '$1 == "U" && $2 ~ /^__wrap_/ { print $2 }')
+if [[ -n $wrappers ]]; then
+    echo "these wrappers are imported from a system library instead of linked into the app:" >&2
+    printf '  %s\n' $wrappers >&2
+    exit 1
+fi
 "$tool" link --in "$work/llvm-pie.elf" --out "$work/eboot.elf" --stub-dir "$sdk_root/target/lib" "${stub_args[@]}" \
     --module-sdk "$module_sdk" --companion-sdk "$companion_sdk" --file-name eboot.elf
 

@@ -6,6 +6,7 @@
 #
 # 1 runs the tests natively on the build machine first, as upstream does (they must pass there), then again as
 #   one program through our harness (tools/platform-tests-host), which must not change any result;
+#   then again with the patches applied and the PS5's file path (MKW_NO_HARD_LINKS) switched on;
 # 2 stages a copy of WiiCompiled's runtime with our patches (ps5/patches/wiicompiled) and configures it as x86_64 Linux, the nearest target upstream knows, only so CMake describes
 #   each test (file API); nothing is built there;
 # 3 turns that into a plan (scripts/platform_tests_plan.py) and builds the app with scripts/build_full.sh, whose
@@ -43,6 +44,16 @@ for p in /src/ps5/patches/wiicompiled/*.patch; do
     (cd "$stage" && git apply -p1 "$p")
 done
 runtime=$stage/runtime
+
+# The patched tests natively once more, with the PS5's file path switched on (ps5_publish.h: publishing without
+# link(2), which ends the app on the console), so WiiCompiled's own host_file and nand_settings tests check it here.
+ps5files=/cache/build/wc-tests-host-ps5files
+rm -rf "$ps5files"
+cmake -S "$runtime" -B "$ps5files" "${common[@]}" -DCMAKE_CXX_FLAGS=-DMKW_NO_HARD_LINKS=1 \
+    > "$ps5files.configure.log" 2>&1 || { tail -20 "$ps5files.configure.log" >&2; exit 1; }
+ninja -C "$ps5files" > "$ps5files.build.log" 2>&1 || { grep -E 'error|FAILED' "$ps5files.build.log" | head -20 >&2; exit 1; }
+(cd "$ps5files" && ctest --output-on-failure -j8 > "$ps5files.ctest.log" 2>&1) || { tail -40 "$ps5files.ctest.log" >&2; exit 1; }
+echo "build machine, PS5 file path (MKW_NO_HARD_LINKS): $(grep -E 'tests passed' "$ps5files.ctest.log")"
 
 x64=/cache/build/wc-tests-x64
 rm -rf "$x64"; mkdir -p "$x64/.cmake/api/v1/query"

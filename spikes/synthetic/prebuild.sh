@@ -12,3 +12,18 @@ for src in /src/ps5/sdl/*.cpp; do
         -c "$src" -o "$o"
     objects+=("$o")
 done
+# PS5MKWii's POSIX fixes for the console (ps5/platform: lstat answered by stat, link refused), bound with --wrap as the link recipe
+# binds libc names (build_full.sh reads LINK_EXTRA at the link).
+LINK_EXTRA="${LINK_EXTRA:-} --wrap=lstat --wrap=link"
+# They go in an archive: the link's --exclude-libs=ALL keeps archive symbols internal, so __wrap_lstat is not exported
+# (the PS5 packaging tool refuses app exports), as with the platform layer's own wrappers.
+platform_objects=()
+for src in /src/ps5/platform/*.c; do
+    o=$work/obj/ps5_platform_$(basename "$src").o
+    cc -std=c11 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -c "$src" -o "$o"
+    platform_objects+=("$o")
+done
+rm -f "$work/obj/libps5mkwii_platform.a"
+llvm-ar-18 rcs "$work/obj/libps5mkwii_platform.a" "${platform_objects[@]}"
+# Whole: the callers (libc++'s filesystem code among them) come later on the link line than this archive.
+objects+=(--whole-archive "$work/obj/libps5mkwii_platform.a" --no-whole-archive)
