@@ -1,5 +1,6 @@
-# Local only
+# Local only: session files, transcripts, console results (tools/file_console_run.py)
 sessions/
+console-inbox/
 .DS_Store
 __pycache__/
 *.pyc
