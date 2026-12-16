@@ -43,7 +43,7 @@ jobs:
       - name: Build RADV and the spikes (full route)
         run: |
           docker run --rm -v "$PWD":/src -v ps5mkwii-cache:/cache -w /src ps5mkwii-build bash -lc \
-            "scripts/setup_vulkan.sh && scripts/setup_tint.sh host && scripts/setup_tint.sh ps5 && scripts/aurora_shaders.sh && scripts/aurora_webgpu_calls.sh && for s in mem threads vulkan; do scripts/build_full.sh spikes/\$s || exit 1; done && scripts/platform_tests.sh && scripts/synthetic_recompile.sh"
+            "scripts/setup_vulkan.sh && scripts/setup_tint.sh host && scripts/setup_tint.sh ps5 && scripts/aurora_shaders.sh && scripts/aurora_webgpu_calls.sh && for s in mem threads vulkan; do scripts/build_full.sh spikes/\$s || exit 1; done && scripts/platform_tests.sh && scripts/sdl_shim_check.sh && scripts/synthetic_recompile.sh"
       - uses: actions/upload-artifact@v4
         with:
           name: apps

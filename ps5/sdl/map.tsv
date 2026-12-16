@@ -1,0 +1,221 @@
+# The SDL3 calls WiiCompiled and aurora make (the PS5 link's list), and what the PS5 shim does for each.
+# status: same as SDL (scripts/sdl_shim_check.sh compares with real SDL 3.4.10), PS5 design, not yet (a backend
+# still to write; meanwhile SDL's answer for a machine without the device), no PS5 equivalent.
+# call	file	status	note
+SDL_AddEventWatch	sdl_events.cpp	same as SDL	checked against real SDL
+SDL_AddGamepadMapping	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_CaptureMouse	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_CloseGamepad	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_CloseIO	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_CloseJoystick	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_CloseSensor	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_ConvertEventToRenderCoordinates	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_CreateDirectory	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_CreateEnvironment	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_CreateProcessWithProperties	sdl_core.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_CreateProperties	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_CreateRendererWithProperties	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_CreateSurfaceFrom	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_CreateSystemCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_CreateTexture	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_CreateWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_CreateWindowWithProperties	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_Delay	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_DestroyAudioStream	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
+SDL_DestroyCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_DestroyEnvironment	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_DestroyProcess	sdl_core.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_DestroyProperties	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_DestroyRenderer	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_DestroySurface	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_DestroyTexture	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_DestroyWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_DisableScreenSaver	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_EnableScreenSaver	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_FlushIO	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_GL_CreateContext	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GL_DestroyContext	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GL_GetCurrentContext	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GL_MakeCurrent	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GL_SetAttribute	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GL_SetSwapInterval	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GL_SwapWindow	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GUIDToString	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GamepadHasSensor	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetAudioStreamQueued	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
+SDL_GetBasePath	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_GetBooleanProperty	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetClipboardText	sdl_core.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetClosestFullscreenDisplayMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetCurrentDisplayMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetCurrentDisplayOrientation	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetCurrentVideoDriver	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetDesktopDisplayMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetDisplayBounds	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetDisplayContentScale	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetDisplayForWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetDisplayUsableBounds	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetDisplays	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetError	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetGamepadAxis	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadButton	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadFromID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadGUIDForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadJoystick	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadMappingForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadName	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadNameForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadPath	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadPlayerIndex	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadPlayerIndexForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadPowerInfo	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadProduct	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadProperties	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadSensorData	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadSerial	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadStringForAxis	sdl_input.cpp	same as SDL	checked against real SDL
+SDL_GetGamepadStringForButton	sdl_input.cpp	same as SDL	checked against real SDL
+SDL_GetGamepadType	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepadVendor	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGamepads	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetGlobalMouseState	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetHint	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetIOSize	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_GetIOStatus	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_GetJoystickAxis	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetJoystickGUIDForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetJoystickGUIDInfo	sdl_input.cpp	same as SDL	checked against real SDL
+SDL_GetJoystickID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetJoystickNameForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetJoystickProductForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetJoystickVendorForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetJoysticks	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetKeyboardFocus	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetKeyboardState	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetModState	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetMouseFocus	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetMouseState	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetNaturalDisplayOrientation	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetNumJoystickAxes	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetPerformanceCounter	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetPerformanceFrequency	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetPixelFormatForMasks	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetPlatform	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetPrefPath	sdl_io.cpp	PS5 design	<writable root>/ps5mkwii/<org>/<app>/ (port_config.json); SDL's form otherwise, checked
+SDL_GetPrimaryDisplay	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetRenderClipRect	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetRenderOutputSize	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetRenderScale	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetRenderViewport	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetScancodeName	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetSensorData	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetSensorTypeForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetSensors	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_GetTicksNS	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_GetWindowDisplayScale	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowFlags	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowFromEvent	sdl_events.cpp	same as SDL	checked against real SDL
+SDL_GetWindowFromID	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowFullscreenMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowID	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowPosition	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowProperties	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowRelativeMouseMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_GetWindowSize	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowSizeInPixels	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_HideCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_IOFromFile	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_Init	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_InitSubSystem	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_IsGamepad	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_IsMainThread	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_Log	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_OpenAudioDeviceStream	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
+SDL_OpenGamepad	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_OpenJoystick	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_OpenSensor	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_OpenURL	sdl_core.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_PollEvent	sdl_events.cpp	same as SDL	checked against real SDL
+SDL_PushEvent	sdl_events.cpp	same as SDL	checked against real SDL
+SDL_PutAudioStreamData	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
+SDL_Quit	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_QuitSubSystem	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_RaiseWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_ReadIO	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_ReadU16LE	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_ReadU32LE	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_ReadU8	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_RegisterEvents	sdl_events.cpp	same as SDL	checked against real SDL
+SDL_RemoveEventWatch	sdl_events.cpp	same as SDL	checked against real SDL
+SDL_RemovePath	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_RenamePath	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_RenderClear	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_RenderClipEnabled	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_RenderGeometryRaw	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_RenderPresent	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_RenderViewportSet	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_RestoreWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_ResumeAudioStreamDevice	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
+SDL_RumbleGamepad	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_SeekIO	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_SetAudioStreamGain	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
+SDL_SetBooleanProperty	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_SetClipboardText	sdl_core.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetCurrentThreadPriority	sdl_core.cpp	not yet	priority left as is until Spike 3 measures SCHED_FIFO on the console; reports success
+SDL_SetCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetError	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_SetGamepadLED	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_SetGamepadPlayerIndex	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_SetGamepadSensorEnabled	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_SetHint	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_SetNumberProperty	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_SetPointerProperty	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_SetRenderClipRect	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetRenderLogicalPresentation	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetRenderScale	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetRenderViewport	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetStringProperty	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_SetTextInputArea	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetTextureBlendMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetTextureScaleMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetWindowFullscreen	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowFullscreenMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowIcon	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowMinimumSize	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowOpacity	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowParent	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowPosition	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowRelativeMouseMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_SetWindowSize	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowTitle	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_ShowCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_ShowWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_StartTextInput	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_StopTextInput	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_StringToGUID	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_TellIO	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_UnsetEnvironmentVariable	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_UpdateSensors	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
+SDL_UpdateTexture	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_Vulkan_CreateSurface	sdl_video.cpp	not yet	the VK_KHR_display surface comes with the option A layer, which owns the Vulkan instance
+SDL_WaitEvent	sdl_events.cpp	same as SDL	checked against real SDL
+SDL_WarpMouseGlobal	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_WarpMouseInWindow	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_WriteIO	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_WriteS32LE	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_WriteU16LE	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_WriteU32LE	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_WriteU8	sdl_io.cpp	same as SDL	checked against real SDL
+SDL_free	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_hid_close	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_hid_device_change_count	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_hid_enumerate	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_hid_free_enumeration	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_hid_init	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_hid_open_path	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_hid_read_timeout	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_hid_write	sdl_input.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_rand_bits	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_strdup	sdl_core.cpp	same as SDL	checked against real SDL
+SDL_strstr	sdl_core.cpp	same as SDL	checked against real SDL

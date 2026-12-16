@@ -1,0 +1,3 @@
+# Differences from real SDL 3.4.10 that are intended, one per line: <check>\t<why>. Checks are
+# tools/sdl-shim-check/main.cpp labels. Everything else must match exactly (scripts/sdl_shim_check.sh).
+GetPrefPath under HOME	by design: every PS5MKWii folder sits under one ps5mkwii/ root (port_config.json's console_storage), on the PS5 and on the build machine
