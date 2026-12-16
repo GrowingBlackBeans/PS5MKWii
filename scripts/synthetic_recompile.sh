@@ -17,14 +17,19 @@ rm -rf "$ws"; mkdir -p "$ws"
 # The workspace: WiiCompiled's runtime with our PS5 patches (the translator reads runtime/src for native
 # registrations), as upstream copies its runtime into a fresh stage.
 rsync -a "$upstream/runtime" "$ws/"
-# Only the runtime is staged here: patches to aurora (aurora-main/) wait for the build that stages it.
-for p in /src/ps5/patches/wiicompiled/*.patch; do (cd "$ws" && git apply -p1 --include='runtime/*' "$p"); done
+# And aurora, which the product builds from: our patches reach it too (0005: its surface is the PS5's display).
+rsync -a --exclude .git "$upstream/aurora-main" "$ws/"
+for p in /src/ps5/patches/wiicompiled/*.patch; do (cd "$ws" && git apply -p1 "$p"); done
 
-# 1 the synthetic DOL, exactly as Test-Recompilation.ps1 writes it
-python3 -I - "$ws" <<'EOF'
+# 1 the synthetic DOL, as Test-Recompilation.ps1 writes it, at one address of our own: the product always starts the
+#   game at 0x800060A4 (kDefaultEntryAddress, runtime/include/system_bridge.h), where Mario Kart Wii's entry is.
+#   Upstream's script only links the product, so its function sits at 0x80001000 and would never run; ours runs on the
+#   console, so it sits where the product looks, and logs its answer ("=> 0x2a (42)").
+entry=0x800060A4
+python3 -I - "$ws" "$entry" <<'EOF'
 import struct, sys, os
 ws = sys.argv[1]
-entry, text_size = 0x80001000, 0x10
+entry, text_size = int(sys.argv[2], 16), 0x10
 data_offset = 0x100 + text_size
 dol = bytearray(data_offset + 4)
 def be32(off, value): struct.pack_into(">I", dol, off, value)
@@ -77,11 +82,12 @@ rsync -a --delete --exclude .git --exclude aurora-main --exclude 'obj/' --exclud
 dotnet build "$tsrc/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release --disable-build-servers \
     -o /cache/build/translator > /cache/build/translator.build.log 2>&1 || { tail -20 /cache/build/translator.build.log >&2; exit 1; }
 translator() { (cd "$ws" && dotnet /cache/build/translator/Translator.Cli.dll "$@"); }
-translator translate-recursive 0x80001000 --project recomp.yml --output-metadata generated/base_translation_output.json \
+translator translate-recursive "$entry" --project recomp.yml --output-metadata generated/base_translation_output.json \
     --threads "$(nproc)" > "$ws/translate.log" 2>&1 || { tail -20 "$ws/translate.log" >&2; exit 1; }
-python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); e=[f["entryPoint"] for f in m["functions"]]
-sys.exit(0 if any(x in (0x80001000, "0x80001000", "80001000", "0x80001000".upper()) or str(x).lower().endswith("80001000") for x in e) else "synthetic function 0x80001000 was not translated")' \
-    "$ws/generated/base_translation_output.json"
+python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); want=int(sys.argv[2], 16)
+e=[f["entryPoint"] for f in m["functions"]]
+sys.exit(0 if any((x if isinstance(x, int) else int(str(x), 16)) == want for x in e) else f"synthetic function {want:#x} was not translated")' \
+    "$ws/generated/base_translation_output.json" "$entry"
 translator generate-data-init --project recomp.yml > "$ws/data-init.log" 2>&1 || { tail -20 "$ws/data-init.log" >&2; exit 1; }
 translator emit-build-shards --project recomp.yml > "$ws/shards.log" 2>&1 || { tail -20 "$ws/shards.log" >&2; exit 1; }
 echo "translated: $(find "$ws/generated" -type f | wc -l) generated files"
@@ -90,7 +96,7 @@ echo "translated: $(find "$ws/generated" -type f | wc -l) generated files"
 #   Dawn and SDL3, the translated shards) with this synthetic "game", as Test-Recompilation.ps1 does on Windows.
 #   The container has no desktop (X11 or Wayland), so SDL is told so with its own SDL_UNIX_CONSOLE_BUILD switch:
 #   the product only has to link here, not open a window.
-aurora=/src/third_party/wiicompiled/aurora-main
+aurora=$ws/aurora-main # staged and patched
 native=/cache/build/synthetic-native
 if [[ ${SKIP_NATIVE:-0} != 1 ]]; then
     rm -rf "$native"

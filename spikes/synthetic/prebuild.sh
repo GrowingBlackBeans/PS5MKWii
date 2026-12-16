@@ -12,13 +12,48 @@ for src in /src/ps5/sdl/*.cpp; do
         -c "$src" -o "$o"
     objects+=("$o")
 done
+# PS5MKWii's WebGPU layer (ps5/webgpu, option A) in place of Dawn: aurora's WebGPU calls on RADV's Vulkan. Compiled
+# against the very WebGPU headers the product compiles with (the Dawn release aurora pins), and archived whole like
+# the platform layer below, so its symbols stay internal. Tint (for its shader modules) comes from the app's `tint`
+# marker, RADV from its `vulkan` marker.
+webgpu_include=$cfg/_deps/dawn_prebuilt-src/include
+[[ -f $webgpu_include/webgpu/webgpu.h ]] || { echo "no Dawn headers in the PS5 configuration" >&2; exit 2; }
+webgpu_objects=()
+for src in /src/ps5/webgpu/src/*.cpp; do
+    o=$work/obj/ps5_webgpu_$(basename "$src").o
+    cc -std=c++20 -O2 -Wall -Wextra -Wno-missing-field-initializers -fexceptions -frtti -ffunction-sections \
+        -fdata-sections -I "$webgpu_include" -I /src/ps5/webgpu/src -I /src/ps5/webgpu/include -I /src/ps5 \
+        -I "$pv/.deps/native/radv-release/include" -c "$src" -o "$o"
+    webgpu_objects+=("$o")
+done
+rm -f "$work/obj/libps5mkwii_webgpu.a"
+llvm-ar-18 rcs "$work/obj/libps5mkwii_webgpu.a" "${webgpu_objects[@]}"
+objects+=(--whole-archive "$work/obj/libps5mkwii_webgpu.a" --no-whole-archive)
+
+# RADV's archive carries its own zlib (1.3.1), and the product links zlib-ng built with zlib's names: 78 symbols defined
+# twice (16 Dec 2026). Each keeps its own: the app links a copy of RADV's archive with every name it shares with the product's
+# archives renamed (radv_<name>), in RADV's definitions and in RADV's calls alike. build_full.sh links $archive.
+radv_dupes=$work/obj/radv-shared-names.txt
+strong() { llvm-nm-18 --defined-only --extern-only "$@" 2>/dev/null | awk '$2 ~ /^[TDBRC]$/ { print $3 }'; } # weak copies never clash
+comm -12 <(strong "$archive" | sort -u) \
+    <(for a in "${product_inputs[@]}"; do [[ $a == *.a ]] && strong "$a"; done | sort -u) > "$radv_dupes"
+if [[ -s $radv_dupes ]]; then
+    awk '{ print $1, "radv_" $1 }' "$radv_dupes" > "$work/obj/radv-renames.txt"
+    llvm-objcopy-18 --redefine-syms "$work/obj/radv-renames.txt" "$archive" "$work/obj/libvulkan_radeon.renamed.a"
+    archive=$work/obj/libvulkan_radeon.renamed.a
+    echo "RADV: $(wc -l < "$radv_dupes") names it shares with the product renamed in its own copy"
+fi
+
+# The product's own PS5 setup (ps5/product: its data folder on /data), in the same archive as the platform fixes below.
+product_setup=(/src/ps5/product/*.c)
+
 # PS5MKWii's POSIX fixes for the console (ps5/platform: lstat answered by stat, link refused), bound with --wrap as the link recipe
 # binds libc names (build_full.sh reads LINK_EXTRA at the link).
 LINK_EXTRA="${LINK_EXTRA:-} --wrap=lstat --wrap=link"
 # They go in an archive: the link's --exclude-libs=ALL keeps archive symbols internal, so __wrap_lstat is not exported
 # (the PS5 packaging tool refuses app exports), as with the platform layer's own wrappers.
 platform_objects=()
-for src in /src/ps5/platform/*.c; do
+for src in /src/ps5/platform/*.c "${product_setup[@]}"; do
     o=$work/obj/ps5_platform_$(basename "$src").o
     cc -std=c11 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -c "$src" -o "$o"
     platform_objects+=("$o")
