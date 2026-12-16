@@ -326,9 +326,12 @@ WGPUTextureViewImpl::~WGPUTextureViewImpl()
 {
     WGPUDeviceImpl *d = texture->device.get();
     std::lock_guard guard(d->lock);
-    VkImageView v = view;
+    VkImageView v = view, a = attachment != view ? attachment : VK_NULL_HANDLE;
     // Released once the GPU is done with the texture (a view is used where its texture is).
-    d->bury(texture->last_use, [d, v] { d->vk.vkDestroyImageView(d->device, v, nullptr); });
+    d->bury(std::max(last_use, texture->last_use), [d, v, a] {
+        d->vk.vkDestroyImageView(d->device, v, nullptr);
+        d->vk.vkDestroyImageView(d->device, a, nullptr);
+    });
 }
 
 extern "C" WGPUTextureView wgpuTextureCreateView(WGPUTexture texture, WGPUTextureViewDescriptor const *descriptor)
@@ -414,6 +417,17 @@ extern "C" WGPUTextureView wgpuTextureCreateView(WGPUTexture texture, WGPUTextur
     v->mips = mips;
     v->base_layer = d.baseArrayLayer;
     v->layers = layers;
+    v->attachment = v->view;
+    const VkImageAspectFlags all = vk_aspects(texture->vk_format);
+    if ((texture->usage & WGPUTextureUsage_RenderAttachment) && aspects != all)
+    {
+        VkImageViewCreateInfo ai = ci;
+        ai.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        ai.components = {};
+        ai.subresourceRange = {all, d.baseMipLevel, 1, d.baseArrayLayer, 1};
+        if (device->vk.vkCreateImageView(device->device, &ai, nullptr, &v->attachment) != VK_SUCCESS)
+            v->attachment = v->view;
+    }
     return v;
 }
 

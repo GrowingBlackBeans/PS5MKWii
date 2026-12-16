@@ -161,6 +161,36 @@ struct FsOut { @location(0) @blend_src(0) colour: vec4f, @location(0) @blend_src
 @fragment fn fs_main() -> FsOut { return FsOut(vec4f(1.0), vec4f(0.5)); }
 )";
 
+// A rectangle in clip space (x0, y0, x1, y1), wound counter-clockwise, in one colour at depth z: all from immediates.
+constexpr const char *kQuadWgsl = R"(
+struct Imm { colour: vec4f, rect: vec4f, z: f32 };
+var<immediate> imm: Imm;
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let corners = array(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1), vec2f(0, 0), vec2f(1, 1), vec2f(0, 1));
+  return vec4f(mix(imm.rect.xy, imm.rect.zw, corners[i]), imm.z, 1.0);
+}
+@fragment fn fs_main() -> @location(0) vec4f { return imm.colour; }
+)";
+struct QuadImm
+{
+    float colour[4];
+    float rect[4];
+    float z;
+    float pad[3];
+};
+// The whole target, textured: texel (0, 0) at the top left.
+constexpr const char *kTexturedWgsl = R"(
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+struct VsOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
+  let corners = array(vec2f(0, 0), vec2f(1, 0), vec2f(1, 1), vec2f(0, 0), vec2f(1, 1), vec2f(0, 1));
+  let c = corners[i];
+  return VsOut(vec4f(c * 2.0 - 1.0, 0.0, 1.0), vec2f(c.x, 1.0 - c.y));
+}
+@fragment fn fs_main(v: VsOut) -> @location(0) vec4f { return textureSample(tex, samp, v.uv); }
+)";
+
 wgpu::ShaderModule wgsl_module(const wgpu::Device &device, const std::string &code)
 {
     wgpu::ShaderSourceWGSL source;
@@ -781,7 +811,299 @@ int main()
               "a bind group with a buffer lacking Uniform usage reports one validation error");
     }
 
-    check(g_errors.load() == 5, "no error reported but the five deliberate ones");
+    // ---- render passes: drawn, then read back pixel by pixel ----
+    {
+        constexpr uint32_t S = 64, ROW = S * 4;
+        const auto target = [&](wgpu::TextureFormat format, uint32_t samples = 1) {
+            wgpu::TextureDescriptor td{.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc,
+                                       .size = {S, S, 1}, .format = format, .sampleCount = samples};
+            return device.CreateTexture(&td);
+        };
+        const auto pixel = [&](const std::vector<uint8_t> &img, uint32_t x, uint32_t y) {
+            uint32_t v = 0;
+            if (img.size() >= size_t{ROW} * S)
+                std::memcpy(&v, &img[y * ROW + x * 4], 4);
+            return v;
+        };
+        const auto rgba = [](uint32_t r, uint32_t g, uint32_t b, uint32_t a) { return r | g << 8 | b << 16 | a << 24; };
+        const uint32_t RED = rgba(255, 0, 0, 255), GREEN = rgba(0, 255, 0, 255), BLUE = rgba(0, 0, 255, 255);
+
+        wgpu::ShaderModule quad = wgsl_module(device, kQuadWgsl);
+        wgpu::PipelineLayoutDescriptor imm_layout{.immediateSize = sizeof(QuadImm)};
+        wgpu::PipelineLayout quad_layout = device.CreatePipelineLayout(&imm_layout);
+        struct Options
+        {
+            wgpu::TextureFormat depth = wgpu::TextureFormat::Undefined;
+            wgpu::CompareFunction depth_compare = wgpu::CompareFunction::Always;
+            const wgpu::BlendState *blend = nullptr;
+            wgpu::FrontFace front = wgpu::FrontFace::CCW;
+            wgpu::CullMode cull = wgpu::CullMode::None;
+            uint32_t samples = 1;
+            wgpu::ColorWriteMask mask = wgpu::ColorWriteMask::All;
+            wgpu::StencilFaceState stencil{};
+        };
+        const auto quad_pipeline = [&](const Options &o) {
+            wgpu::ColorTargetState t{.format = wgpu::TextureFormat::RGBA8Unorm, .blend = o.blend, .writeMask = o.mask};
+            wgpu::FragmentState fs{.module = quad, .entryPoint = "fs_main", .targetCount = 1, .targets = &t};
+            wgpu::DepthStencilState ds{.format = o.depth,
+                                       .depthWriteEnabled = o.depth == wgpu::TextureFormat::Depth32Float
+                                                                ? wgpu::OptionalBool::True
+                                                                : wgpu::OptionalBool::False,
+                                       .depthCompare = o.depth == wgpu::TextureFormat::Depth32Float
+                                                           ? o.depth_compare
+                                                           : wgpu::CompareFunction::Undefined,
+                                       .stencilFront = o.stencil, .stencilBack = o.stencil};
+            wgpu::RenderPipelineDescriptor d{.layout = quad_layout, .vertex = {.module = quad, .entryPoint = "vs_main"},
+                                             .primitive = {.frontFace = o.front, .cullMode = o.cull},
+                                             .depthStencil = o.depth != wgpu::TextureFormat::Undefined ? &ds : nullptr,
+                                             .multisample = {.count = o.samples}, .fragment = &fs};
+            return device.CreateRenderPipeline(&d);
+        };
+        const auto draw_quad = [](const wgpu::RenderPassEncoder &pass, std::array<float, 4> colour,
+                                  std::array<float, 4> rect, float z = 0.5f) {
+            QuadImm imm{{colour[0], colour[1], colour[2], colour[3]}, {rect[0], rect[1], rect[2], rect[3]}, z, {}};
+            pass.SetImmediates(0, &imm, sizeof(imm));
+            pass.Draw(6);
+        };
+        const auto colour_pass = [&](const wgpu::CommandEncoder &e, const wgpu::Texture &tex, wgpu::Color clear,
+                                     const wgpu::RenderPassDepthStencilAttachment *ds = nullptr,
+                                     const wgpu::Texture *resolve = nullptr) {
+            wgpu::RenderPassColorAttachment c{.view = tex.CreateView(), .loadOp = wgpu::LoadOp::Clear,
+                                              .storeOp = wgpu::StoreOp::Store, .clearValue = clear};
+            if (resolve != nullptr)
+                c.resolveTarget = resolve->CreateView();
+            wgpu::RenderPassDescriptor d{.colorAttachmentCount = 1, .colorAttachments = &c, .depthStencilAttachment = ds};
+            return e.BeginRenderPass(&d);
+        };
+        const auto submit = [&](const wgpu::CommandEncoder &e) {
+            wgpu::CommandBuffer c = e.Finish();
+            queue.Submit(1, &c);
+        };
+        const std::array<float, 4> top_half{-1, 0, 1, 1}, whole{-1, -1, 1, 1}, red{1, 0, 0, 1}, green{0, 1, 0, 1};
+
+        {
+            // Clear to blue, draw red over the top half of clip space: it must land in the top rows of the texture.
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::RenderPipeline p = quad_pipeline({});
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 1, 1});
+            pass.SetPipeline(p);
+            draw_quad(pass, red, top_half);
+            pass.End();
+            submit(e);
+            p = nullptr; // released while the GPU may still draw with it
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            check(pixel(img, 10, 5) == RED && pixel(img, 50, 30) == RED && pixel(img, 10, 40) == BLUE &&
+                      pixel(img, 50, 60) == BLUE,
+                  "clear, then a draw: top half of clip space lands in the top rows (y flipped right)");
+        }
+        {
+            // Depth: red at 0.5, then green at 0.7 with LessEqual over the whole target: green only where nothing nearer.
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::TextureDescriptor dd{.usage = wgpu::TextureUsage::RenderAttachment, .size = {S, S, 1},
+                                       .format = wgpu::TextureFormat::Depth32Float};
+            wgpu::Texture depth = device.CreateTexture(&dd);
+            wgpu::RenderPassDepthStencilAttachment ds{.view = depth.CreateView(), .depthLoadOp = wgpu::LoadOp::Clear,
+                                                      .depthStoreOp = wgpu::StoreOp::Store, .depthClearValue = 1.0f};
+            wgpu::RenderPipeline p = quad_pipeline({.depth = wgpu::TextureFormat::Depth32Float,
+                                                    .depth_compare = wgpu::CompareFunction::LessEqual});
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 1, 1}, &ds);
+            pass.SetPipeline(p);
+            draw_quad(pass, red, top_half, 0.5f);
+            draw_quad(pass, green, whole, 0.7f);
+            pass.End();
+            submit(e);
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            check(pixel(img, 20, 10) == RED && pixel(img, 20, 50) == GREEN,
+                  "depth test: a farther draw stays behind a nearer one, and fills where nothing is nearer");
+        }
+        {
+            // Culling: the quad is counter-clockwise; culling back faces keeps it only when CCW is the front.
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::RenderPipeline kept = quad_pipeline({.front = wgpu::FrontFace::CCW, .cull = wgpu::CullMode::Back});
+            wgpu::RenderPipeline culled = quad_pipeline({.front = wgpu::FrontFace::CW, .cull = wgpu::CullMode::Back});
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 1, 1});
+            pass.SetPipeline(kept);
+            draw_quad(pass, red, {-1, 0, 1, 1});
+            pass.SetPipeline(culled);
+            draw_quad(pass, green, {-1, -1, 1, 0});
+            pass.End();
+            submit(e);
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            check(pixel(img, 30, 10) == RED && pixel(img, 30, 50) == BLUE,
+                  "front faces and culling follow WebGPU's winding");
+        }
+        {
+            // Scissor (left half), viewport (right half, a quad over its whole clip space), blend constant.
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            const wgpu::BlendState constant{
+                .color = {.srcFactor = wgpu::BlendFactor::Constant, .dstFactor = wgpu::BlendFactor::Zero},
+                .alpha = {.srcFactor = wgpu::BlendFactor::One, .dstFactor = wgpu::BlendFactor::Zero}};
+            wgpu::RenderPipeline plain = quad_pipeline({});
+            wgpu::RenderPipeline blended = quad_pipeline({.blend = &constant});
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 1, 1});
+            pass.SetPipeline(plain);
+            pass.SetScissorRect(0, 0, S / 2, S / 2);
+            draw_quad(pass, red, whole);
+            pass.SetScissorRect(0, 0, S, S);
+            pass.SetViewport(S / 2, S / 2, S / 2, S / 2, 0, 1);
+            pass.SetPipeline(blended);
+            const wgpu::Color c{0.5, 0.25, 1.0, 1.0};
+            pass.SetBlendConstant(&c);
+            draw_quad(pass, {1, 1, 1, 1}, whole);
+            pass.End();
+            submit(e);
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            const uint32_t mixed = pixel(img, 48, 48);
+            const auto near = [](uint32_t v, uint32_t want) { return (v > want ? v - want : want - v) <= 1; };
+            check(pixel(img, 10, 10) == RED && pixel(img, 40, 10) == BLUE && pixel(img, 10, 40) == BLUE &&
+                      near(mixed & 0xFF, 128) && near(mixed >> 8 & 0xFF, 64) && (mixed >> 16 & 0xFF) == 255,
+                  "scissor and viewport place draws exactly; the blend constant scales the colour");
+        }
+        {
+            // Stencil (aurora's pattern): mark the top half with Replace and no colour, then draw red where Equal.
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::TextureDescriptor sd{.usage = wgpu::TextureUsage::RenderAttachment, .size = {S, S, 1},
+                                       .format = wgpu::TextureFormat::Stencil8};
+            wgpu::Texture st = device.CreateTexture(&sd);
+            wgpu::RenderPassDepthStencilAttachment ds{.view = st.CreateView(), .stencilLoadOp = wgpu::LoadOp::Clear,
+                                                      .stencilStoreOp = wgpu::StoreOp::Store, .stencilClearValue = 0};
+            wgpu::RenderPipeline mark = quad_pipeline({.depth = wgpu::TextureFormat::Stencil8,
+                                                       .mask = wgpu::ColorWriteMask::None,
+                                                       .stencil = {.compare = wgpu::CompareFunction::Always,
+                                                                   .passOp = wgpu::StencilOperation::Replace}});
+            wgpu::RenderPipeline test = quad_pipeline({.depth = wgpu::TextureFormat::Stencil8,
+                                                       .stencil = {.compare = wgpu::CompareFunction::Equal}});
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 1, 1}, &ds);
+            pass.SetStencilReference(1);
+            pass.SetPipeline(mark);
+            draw_quad(pass, green, top_half);
+            pass.SetPipeline(test);
+            draw_quad(pass, red, whole);
+            pass.End();
+            submit(e);
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            check(pixel(img, 10, 10) == RED && pixel(img, 10, 50) == BLUE,
+                  "stencil: marked with Replace (colour masked off), then drawn only where Equal");
+        }
+        {
+            // 4x multisampling, resolved into a single-sampled texture.
+            wgpu::Texture ms = target(wgpu::TextureFormat::RGBA8Unorm, 4);
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::RenderPipeline p = quad_pipeline({.samples = 4});
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, ms, {0, 0, 1, 1}, nullptr, &t);
+            pass.SetPipeline(p);
+            draw_quad(pass, red, top_half);
+            pass.End();
+            submit(e);
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            check(pixel(img, 10, 10) == RED && pixel(img, 10, 50) == BLUE,
+                  "a 4x multisampled draw resolves into a single-sampled texture");
+        }
+        {
+            // A texture through a bind group: four texels, one per quarter of the target.
+            const uint32_t texels[4] = {RED, GREEN, BLUE, rgba(255, 255, 255, 255)};
+            wgpu::TextureDescriptor td{.usage = wgpu::TextureUsage::TextureBinding | wgpu::TextureUsage::CopyDst,
+                                       .size = {2, 2, 1}, .format = wgpu::TextureFormat::RGBA8Unorm};
+            wgpu::Texture src = device.CreateTexture(&td);
+            const wgpu::TexelCopyTextureInfo at{.texture = src};
+            const wgpu::TexelCopyBufferLayout l{.bytesPerRow = 8, .rowsPerImage = 2};
+            const wgpu::Extent3D sz{2, 2, 1};
+            queue.WriteTexture(&at, texels, sizeof(texels), &l, &sz);
+            const wgpu::BindGroupLayoutEntry entries[] = {
+                {.binding = 0, .visibility = wgpu::ShaderStage::Fragment,
+                 .texture = {.sampleType = wgpu::TextureSampleType::Float, .viewDimension = wgpu::TextureViewDimension::e2D}},
+                {.binding = 1, .visibility = wgpu::ShaderStage::Fragment,
+                 .sampler = {.type = wgpu::SamplerBindingType::Filtering}}};
+            wgpu::BindGroupLayoutDescriptor bgld{.entryCount = 2, .entries = entries};
+            wgpu::BindGroupLayout bgl = device.CreateBindGroupLayout(&bgld);
+            wgpu::PipelineLayoutDescriptor pld{.bindGroupLayoutCount = 1, .bindGroupLayouts = &bgl};
+            wgpu::ShaderModule m = wgsl_module(device, kTexturedWgsl);
+            wgpu::ColorTargetState ct{.format = wgpu::TextureFormat::RGBA8Unorm};
+            wgpu::FragmentState fs{.module = m, .entryPoint = "fs_main", .targetCount = 1, .targets = &ct};
+            wgpu::RenderPipelineDescriptor rpd{.layout = device.CreatePipelineLayout(&pld),
+                                               .vertex = {.module = m, .entryPoint = "vs_main"},
+                                               .multisample = {.count = 1}, .fragment = &fs};
+            wgpu::RenderPipeline p = device.CreateRenderPipeline(&rpd);
+            wgpu::SamplerDescriptor samp{};
+            const wgpu::BindGroupEntry be[] = {{.binding = 0, .textureView = src.CreateView()},
+                                               {.binding = 1, .sampler = device.CreateSampler(&samp)}};
+            wgpu::BindGroupDescriptor bgd{.layout = bgl, .entryCount = 2, .entries = be};
+            wgpu::BindGroup g = device.CreateBindGroup(&bgd);
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 0, 1});
+            pass.SetBindGroup(0, g);
+            pass.SetPipeline(p);
+            pass.Draw(6);
+            pass.End();
+            submit(e);
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            check(pixel(img, 10, 10) == RED && pixel(img, 50, 10) == GREEN && pixel(img, 10, 50) == BLUE &&
+                      pixel(img, 50, 50) == texels[3],
+                  "a texture sampled through a bind group: texel (0, 0) at the top left, each in its quarter");
+        }
+        {
+            // ImGui's way: a vertex buffer (position, uv, Unorm8x4 colour) and 16-bit indices.
+            struct Vertex
+            {
+                float pos[2], uv[2];
+                uint32_t colour;
+            };
+            const Vertex verts[4] = {{{-1, 0}, {0, 0}, GREEN}, {{1, 0}, {0, 0}, GREEN},
+                                     {{1, 1}, {0, 0}, GREEN},  {{-1, 1}, {0, 0}, GREEN}};
+            const uint16_t indices[6] = {0, 1, 2, 0, 2, 3};
+            wgpu::BufferDescriptor vbd{.usage = wgpu::BufferUsage::Vertex | wgpu::BufferUsage::CopyDst, .size = sizeof(verts)};
+            wgpu::Buffer vb = device.CreateBuffer(&vbd);
+            queue.WriteBuffer(vb, 0, verts, sizeof(verts));
+            wgpu::BufferDescriptor ibd{.usage = wgpu::BufferUsage::Index | wgpu::BufferUsage::CopyDst, .size = 12};
+            wgpu::Buffer ib = device.CreateBuffer(&ibd);
+            queue.WriteBuffer(ib, 0, indices, sizeof(indices));
+            wgpu::ShaderModule m = wgsl_module(device, kVertexInputWgsl);
+            const wgpu::VertexAttribute attrs[] = {{.format = wgpu::VertexFormat::Float32x2, .offset = 0, .shaderLocation = 0},
+                                                   {.format = wgpu::VertexFormat::Float32x2, .offset = 8, .shaderLocation = 1},
+                                                   {.format = wgpu::VertexFormat::Unorm8x4, .offset = 16, .shaderLocation = 2}};
+            wgpu::VertexBufferLayout vbl{.stepMode = wgpu::VertexStepMode::Vertex, .arrayStride = sizeof(Vertex),
+                                         .attributeCount = 3, .attributes = attrs};
+            wgpu::ColorTargetState ct{.format = wgpu::TextureFormat::RGBA8Unorm};
+            wgpu::FragmentState fs{.module = m, .entryPoint = "fs_main", .targetCount = 1, .targets = &ct};
+            wgpu::PipelineLayoutDescriptor none{};
+            wgpu::RenderPipelineDescriptor rpd{.layout = device.CreatePipelineLayout(&none),
+                                               .vertex = {.module = m, .entryPoint = "vs_main", .bufferCount = 1,
+                                                          .buffers = &vbl},
+                                               .multisample = {.count = 1}, .fragment = &fs};
+            wgpu::RenderPipeline p = device.CreateRenderPipeline(&rpd);
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 1, 1});
+            pass.SetPipeline(p);
+            pass.SetVertexBuffer(0, vb);
+            pass.SetIndexBuffer(ib, wgpu::IndexFormat::Uint16);
+            pass.DrawIndexed(6);
+            pass.End();
+            submit(e);
+            const auto img = read_texture(device, queue, t, 0, S, S, ROW);
+            check(pixel(img, 30, 10) == GREEN && pixel(img, 30, 50) == BLUE,
+                  "vertex and 16-bit index buffers: an indexed quad with per-vertex colour");
+        }
+        {
+            const int before = g_errors.load();
+            wgpu::Texture t = target(wgpu::TextureFormat::RGBA8Unorm);
+            wgpu::CommandEncoder e = device.CreateCommandEncoder();
+            wgpu::RenderPassEncoder pass = colour_pass(e, t, {0, 0, 0, 1});
+            pass.Draw(3); // no pipeline
+            pass.End();
+            wgpu::CommandBuffer c = e.Finish();
+            check(g_errors.load() == before + 1, "a draw without a pipeline reports one validation error");
+        }
+    }
+
+    check(g_errors.load() == 6, "no error reported but the six deliberate ones");
     queue = nullptr;
     device = nullptr;
     check(g_lost_destroyed.load() == 1, "releasing the device reports it lost with reason Destroyed");

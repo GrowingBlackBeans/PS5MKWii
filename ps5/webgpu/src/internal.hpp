@@ -107,6 +107,16 @@ namespace ps5wgpu
     X(vkCmdBindDescriptorSets)                                                                                    \
     X(vkCmdPushConstants)                                                                                         \
     X(vkCmdDispatch)                                                                                              \
+    X(vkCmdBeginRendering) \
+    X(vkCmdEndRendering) \
+    X(vkCmdSetViewport) \
+    X(vkCmdSetScissor) \
+    X(vkCmdSetBlendConstants) \
+    X(vkCmdSetStencilReference) \
+    X(vkCmdBindVertexBuffers) \
+    X(vkCmdBindIndexBuffer) \
+    X(vkCmdDraw) \
+    X(vkCmdDrawIndexed) \
     X(vkCmdPipelineBarrier)
 
 struct Vk
@@ -374,10 +384,18 @@ struct WGPUTextureImpl : ps5wgpu::Object
     ~WGPUTextureImpl() override;
 };
 
-struct WGPUTextureViewImpl : ps5wgpu::Object
+struct WGPUTextureViewImpl : ps5wgpu::Tracked
 {
     ps5wgpu::Ref<WGPUTextureImpl> texture;
     VkImageView view = VK_NULL_HANDLE;
+    // For drawing into: a view of every aspect of the format, when `view` has fewer (a stencil-only view of a combined
+    // depth-stencil format, which Vulkan attachments do not take). Otherwise the same as `view`.
+    VkImageView attachment = VK_NULL_HANDLE;
+    void mark_used(uint64_t serial) override
+    {
+        last_use = serial;
+        texture->last_use = serial;
+    }
     WGPUTextureFormat format = WGPUTextureFormat_Undefined;
     VkImageAspectFlags aspects = 0;
     uint32_t base_mip = 0, mips = 1, base_layer = 0, layers = 1;
@@ -486,6 +504,23 @@ struct WGPUComputePassEncoderImpl : ps5wgpu::Object
     PassBindings bindings;
     bool ended = false;
     ~WGPUComputePassEncoderImpl() override = default;
+};
+
+struct WGPURenderPassEncoderImpl : ps5wgpu::Object
+{
+    ps5wgpu::Ref<WGPUCommandEncoderImpl> encoder;
+    ps5wgpu::Ref<WGPURenderPipelineImpl> pipeline;
+    bool pipeline_changed = false;
+    PassBindings bindings;
+    bool has_index_buffer = false;
+    uint32_t width = 0, height = 0; // of the attachments: the default viewport and scissor
+    bool ended = false;
+    ~WGPURenderPassEncoderImpl() override = default;
+};
+
+// aurora never makes one (no timestamp or occlusion features are offered); its wrappers only release null ones.
+struct WGPUQuerySetImpl : ps5wgpu::Object
+{
 };
 
 namespace ps5wgpu

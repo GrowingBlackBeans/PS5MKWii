@@ -18,7 +18,7 @@ out=/cache/build/webgpu-layer-check
 mkdir -p "$out"
 sources=(/src/ps5/webgpu/src/vk.cpp /src/ps5/webgpu/src/instance.cpp /src/ps5/webgpu/src/device.cpp
          /src/ps5/webgpu/src/buffer.cpp /src/ps5/webgpu/src/surface.cpp /src/ps5/webgpu/src/texture.cpp
-         /src/ps5/webgpu/src/shader.cpp /src/ps5/webgpu/src/bindgroup.cpp /src/ps5/webgpu/src/pipeline.cpp
+         /src/ps5/webgpu/src/shader.cpp /src/ps5/webgpu/src/bindgroup.cpp /src/ps5/webgpu/src/pipeline.cpp /src/ps5/webgpu/src/pass.cpp
          /src/ps5/tint_compile.cpp)
 # Tint, for shader modules: its headers with the definitions Tint's own build uses (as scripts/build_full.sh), and the
 # host build's libraries (scripts/setup_tint.sh host); the PS5 compile below uses the same headers.
