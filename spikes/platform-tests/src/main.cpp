@@ -11,7 +11,8 @@
  * with no result: on the next launch it is marked CRASHED and the run carries on with the tests after it.
  * A test program runs at most once per launch (WiiCompiled maps guest memory once per process), so one of its
  * runs may wait for the next launch: the screen then says RELAUNCH. A different build starts from the top on its own
- * (the old files are kept as *-previous.txt). Temporary files go under /app0/platform-tests-tmp.
+ * (the old files are kept as *-previous.txt). Temporary files go under /data/ps5mkwii/platform-tests-tmp, the
+ * writable root the game will use (port_config.json), or /app0/platform-tests-tmp if that cannot be made.
  * Nothing here identifies the player. The screen font has A-Z, 0-9 and space only.
  */
 
@@ -82,7 +83,8 @@ std::string build_stamp()
     return stamp;
 }
 
-std::set<std::string> g_killed_probes; // probes that ended the app on an earlier launch of this build
+std::set<std::string> g_killed_probes;
+std::string g_work_dir = "/app0/platform-tests-tmp"; // where the tests and probes write (chosen in run_all) // probes that ended the app on an earlier launch of this build
 
 // What an earlier launch left: tests with a result keep it, a START with no result was the one that ended the app.
 // Results from a different build are kept as platform-tests-previous.txt and this launch starts from the top.
@@ -184,7 +186,9 @@ template <typename Body> void try_probe(const char *name, Body body)
 
 void probe_platform() noexcept
 {
-    const char *dir = "/app0/platform-tests-tmp";
+    const std::string work = g_work_dir;
+    const char *dir = work.c_str();
+    record("PROBE work_dir %s\n", dir);
     std::error_code ec;
     const std::string tmp = std::filesystem::temp_directory_path(ec).string();
     record("PROBE temp_directory_path %s\n", ec ? ec.message().c_str() : tmp.c_str());
@@ -249,6 +253,23 @@ void probe_platform() noexcept
         return x == nullptr && errno == EEXIST;
     });
     unlink(a.c_str());
+    // A missing file reported EPERM, not ENOENT, under /app0 (run 10). Is that /app0 only, or also the writable root?
+    for (const char *root : {"/app0/platform-tests-tmp", "/data/ps5mkwii/platform-tests-tmp"})
+    {
+        struct stat st{};
+        const std::string missing = std::string(root) + "/no-such-file.dat";
+        errno = 0;
+        const int r = lstat(missing.c_str(), &st);
+        record("PROBE lstat_missing_file_in %s result %d errno %d %s\n", root, r, errno, std::strerror(errno));
+        errno = 0;
+        const int s2 = stat(missing.c_str(), &st);
+        record("PROBE stat_missing_file_in %s result %d errno %d %s\n", root, s2, errno, std::strerror(errno));
+        errno = 0;
+        const int o = open(missing.c_str(), O_RDONLY | O_CLOEXEC);
+        record("PROBE open_missing_file_in %s result %d errno %d %s\n", root, o, errno, std::strerror(errno));
+        if (o >= 0)
+            close(o);
+    }
     // The save check (nand_save_probe.h) asks about a file whose folders do not exist yet.
     {
         const std::string missing = std::string(dir) + "/no-such-folder/deeper/file.dat";
@@ -308,10 +329,27 @@ void probe_platform() noexcept
                     int on = 1;
                     return ioctl(accepted, FIONBIO, &on) == 0;
                 });
+                // Sony's own non-blocking switch for its sockets (SO_NBIO, 0x1200 on the PS4/PS5 network library; from
+                // memory, so a candidate until this probe passes).
+                try_probe("setsockopt_so_nbio_0x1200_accepted", [&] {
+                    int on = 1;
+                    return setsockopt(accepted, SOL_SOCKET, 0x1200, &on, sizeof(on)) == 0;
+                });
                 close(accepted);
             }
             if (peer >= 0)
                 close(peer);
+            try_probe("socket_created_nonblocking", [&] {
+                const int nb = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, IPPROTO_TCP);
+                bool ok = nb >= 0;
+                if (ok)
+                {
+                    const int flags = fcntl(nb, F_GETFL, 0);
+                    ok = flags >= 0 && (flags & O_NONBLOCK) != 0;
+                    close(nb);
+                }
+                return ok;
+            });
         }
         close(listener);
     }
@@ -319,10 +357,15 @@ void probe_platform() noexcept
 
 void *run_all(void *) noexcept
 {
+    // Work where the game will write: the writable root's ps5mkwii folder (port_config.json); /app0 if that fails.
     mkdir("/app0/platform-tests-tmp", 0755);
-    mkdir("/app0/platform-tests-tmp/home", 0755);
-    setenv("TMPDIR", "/app0/platform-tests-tmp", 1);
-    setenv("HOME", "/app0/platform-tests-tmp/home", 1);
+    mkdir("/data/ps5mkwii", 0755);
+    mkdir("/data/ps5mkwii/platform-tests-tmp", 0755);
+    if (access("/data/ps5mkwii/platform-tests-tmp", W_OK) == 0)
+        g_work_dir = "/data/ps5mkwii/platform-tests-tmp";
+    mkdir((g_work_dir + "/home").c_str(), 0755);
+    setenv("TMPDIR", g_work_dir.c_str(), 1);
+    setenv("HOME", (g_work_dir + "/home").c_str(), 1);
     const bool fresh = access(results_path, F_OK) != 0;
     results = std::fopen(results_path, "a");
     if (fresh)
