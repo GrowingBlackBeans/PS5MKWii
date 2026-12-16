@@ -10,7 +10,8 @@
  * goes to /app0/platform-tests-output.txt. A test that ends the app (abort, a crash, exit) leaves a START line
  * with no result: on the next launch it is marked CRASHED and the run carries on with the tests after it.
  * A test program runs at most once per launch (WiiCompiled maps guest memory once per process), so one of its
- * runs may wait for the next launch: the screen then says RELAUNCH. Delete platform-tests.txt to start again. Temporary files go under /app0/platform-tests-tmp.
+ * runs may wait for the next launch: the screen then says RELAUNCH. A different build starts from the top on its own
+ * (the old files are kept as *-previous.txt). Temporary files go under /app0/platform-tests-tmp.
  * Nothing here identifies the player. The screen font has A-Z, 0-9 and space only.
  */
 
@@ -24,9 +25,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <arpa/inet.h>
+#include <cerrno>
 #include <fcntl.h>
+#include <filesystem>
+#include <netinet/in.h>
 #include <pthread.h>
 #include <string>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -62,12 +68,37 @@ __attribute__((format(printf, 1, 2))) void record(const char *fmt, ...) noexcept
     fsync(fileno(results)); // a test may end the app next; this line must already be on disk
 }
 
+// This build, as one word: results from another build are moved aside rather than continued.
+std::string build_stamp()
+{
+    std::string stamp = __DATE__ "_" __TIME__;
+    for (char &c : stamp)
+        if (c == ' ' || c == ':')
+            c = '_';
+    return stamp;
+}
+
 // What an earlier launch left: tests with a result keep it, a START with no result was the one that ended the app.
+// Results from a different build are kept as platform-tests-previous.txt and this launch starts from the top.
 void read_previous() noexcept
 {
     FILE *f = std::fopen(results_path, "r");
     if (f == nullptr)
         return;
+    {
+        char word[16] = {}, stamp[64] = {};
+        std::array<char, 128> first{};
+        const bool same = std::fgets(first.data(), first.size(), f) != nullptr &&
+                          std::sscanf(first.data(), "%15s %63s", word, stamp) == 2 &&
+                          std::strcmp(word, "BUILD") == 0 && build_stamp() == stamp;
+        if (!same)
+        {
+            std::fclose(f);
+            std::rename(results_path, "/app0/platform-tests-previous.txt");
+            std::rename(output_path, "/app0/platform-tests-output-previous.txt");
+            return;
+        }
+    }
     std::array<char, 512> line{};
     std::string started;
     while (std::fgets(line.data(), line.size(), f) != nullptr)
@@ -105,20 +136,112 @@ void read_previous() noexcept
         }
 }
 
+// The operations the file and network tests rely on, one line each, so a failure has its cause even if a test's
+// own message is unclear. Nothing here identifies the player: the paths are the app's own folder.
+void probe(const char *what, bool ok)
+{
+    const int e = errno;
+    if (ok)
+        record("PROBE %s ok\n", what);
+    else
+        record("PROBE %s failed errno %d %s\n", what, e, std::strerror(e));
+}
+
+void probe_platform() noexcept
+{
+    const char *dir = "/app0/platform-tests-tmp";
+    errno = 0;
+    std::error_code ec;
+    const std::string tmp = std::filesystem::temp_directory_path(ec).string();
+    record("PROBE temp_directory_path %s\n", ec ? ec.message().c_str() : tmp.c_str());
+
+    const int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    probe("open_directory", d >= 0);
+    if (d >= 0)
+    {
+        probe("fsync_directory", fsync(d) == 0);
+        close(d);
+    }
+    const std::string a = std::string(dir) + "/probe-a", b = std::string(dir) + "/probe-b",
+                      l = std::string(dir) + "/probe-link";
+    unlink(a.c_str());
+    unlink(b.c_str());
+    unlink(l.c_str());
+    const int f = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    probe("create_file", f >= 0);
+    if (f >= 0)
+    {
+        probe("write_file", write(f, "probe", 5) == 5);
+        probe("fsync_file", fsync(f) == 0);
+        const int flags = fcntl(f, F_GETFL, 0);
+        probe("fcntl_getfl", flags >= 0);
+        close(f);
+    }
+    probe("rename_file", std::rename(a.c_str(), b.c_str()) == 0);
+    // A safe save writes a temporary file and renames it over the old one.
+    const int g = open(a.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (g >= 0)
+        close(g);
+    probe("rename_replaces_existing", std::rename(a.c_str(), b.c_str()) == 0);
+    probe("hard_link", link(b.c_str(), l.c_str()) == 0);
+    unlink(l.c_str());
+    unlink(a.c_str());
+    unlink(b.c_str());
+
+    const int listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    probe("tcp_socket", listener >= 0);
+    if (listener >= 0)
+    {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        address.sin_port = 0;
+        const bool bound = bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+        probe("tcp_bind_loopback", bound);
+        if (bound)
+        {
+            probe("tcp_listen", listen(listener, 1) == 0);
+            socklen_t length = sizeof(address);
+            getsockname(listener, reinterpret_cast<sockaddr *>(&address), &length);
+            const int peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            probe("tcp_connect_loopback", peer >= 0 && connect(peer, reinterpret_cast<sockaddr *>(&address), length) == 0);
+            if (peer >= 0)
+                close(peer);
+        }
+        close(listener);
+    }
+}
+
 void *run_all(void *) noexcept
 {
     mkdir("/app0/platform-tests-tmp", 0755);
     mkdir("/app0/platform-tests-tmp/home", 0755);
     setenv("TMPDIR", "/app0/platform-tests-tmp", 1);
     setenv("HOME", "/app0/platform-tests-tmp/home", 1);
-    // Every test's stdout and stderr go to one file, marked with the test's name.
+    const bool fresh = access(results_path, F_OK) != 0;
+    results = std::fopen(results_path, "a");
+    if (fresh)
+        record("BUILD %s\n", build_stamp().c_str());
+    // Every test's stdout and stderr go to one file, marked with the test's name. The console refuses dup2 (EPERM, as
+    // ps5platform/klog.h records; the first run, 16 Dec, came back empty), so on the PS5 the two streams are moved to
+    // the file instead: FreeBSD's FILE keeps its descriptor in _file. libc++'s cout and cerr write through them.
     const int out = open(output_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (out >= 0)
     {
+        std::fflush(stdout);
+        std::fflush(stderr);
+#if defined(__PROSPERO__)
+        stdout->_file = static_cast<short>(out);
+        stderr->_file = static_cast<short>(out);
+#else
         dup2(out, 1);
         dup2(out, 2);
+#endif
+        std::printf("==== output capture on (%s)\n", build_stamp().c_str());
+        std::fflush(stdout);
     }
-    results = std::fopen(results_path, "a");
+    record("OUTPUT capture %s\n", out >= 0 ? "on" : "failed");
+    probe_platform();
     std::array<bool, test_count> program_ran{};
     for (unsigned i = 0; i < test_count; ++i)
     {
