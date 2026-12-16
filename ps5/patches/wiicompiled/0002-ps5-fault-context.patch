@@ -1,0 +1,12 @@
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1292,6 +1292,9 @@
+         auto* uc = static_cast<ucontext_t*>(ucontextVoid);
+ #if defined(__APPLE__)
+         isWrite = uc->uc_mcontext != nullptr && (uc->uc_mcontext->__es.__err & 0x2) != 0;
++#elif defined(__PROSPERO__)
++        // PS5MKWii: the PS5's ucontext has FreeBSD's layout, with the error code in mc_err (Spike 1 checks it).
++        isWrite = (uc->uc_mcontext.mc_err & 0x2) != 0;
+ #else
+         isWrite = (uc->uc_mcontext.gregs[REG_ERR] & 0x2) != 0;
+ #endif

@@ -8,9 +8,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl wget git make ninja-build ccache pkg-config file rsync \
         python3 python3-pip python3-venv tar unzip xz-utils zstd \
         clang-18 lld-18 llvm-18 clang-format-18 clang-tidy-18 \
-        cmake \
-        dotnet-sdk-8.0 \
+        cmake libicu74 libssl3 \
     && rm -rf /var/lib/apt/lists/*
+
+# .NET 8 SDK for WiiCompiled's translator: Microsoft's official archive, pinned by version and its published
+# SHA-512 (release-metadata/8.0/releases.json). Ubuntu's dotnet-sdk-8.0 (8.0.1xx) has too old a C# compiler for
+# the translator's Tomlyn source generator; upstream's CI takes the newest 8.0 SDK.
+ARG TARGETARCH
+RUN set -e; v=8.0.428; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+        arm64) rid=linux-arm64; sum=bcc10091e404baaec01d538be8bd7125a33a8338594a6a795b1036128ace747a450d3f1482f16210b6a7ee937b911488676109156ec2c905ce31030badb1b0f2 ;; \
+        amd64) rid=linux-x64; sum=33212bb99a2bf003973d41106c7e8fe94208a12958ff601d4a476be379403c85a7dc9183a6ec64dfb44ded7102965be09f35add1758e68e9251bae7891d7b7bf ;; \
+        *) echo "unsupported architecture" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://builds.dotnet.microsoft.com/dotnet/Sdk/$v/dotnet-sdk-$v-$rid.tar.gz" -o /tmp/dotnet.tar.gz; \
+    echo "$sum  /tmp/dotnet.tar.gz" | sha512sum --check --quiet; \
+    mkdir -p /usr/share/dotnet; tar -xzf /tmp/dotnet.tar.gz -C /usr/share/dotnet; rm /tmp/dotnet.tar.gz; \
+    ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet
 
 # RADV (mihawk-99's PS5 Mesa): meson cross build, plus Mesa's host-side OpenCL C tools (mesa_clc, vtn_bindgen2),
 # which need LLVM/Clang 18, libclc and the SPIR-V translator. Meson comes from pip: Mesa 26 needs a newer one than

@@ -157,7 +157,10 @@ fi
 # must resolve to 0. lld 18 would export them as imports the packager has no stub for; this flag stops that (it
 # otherwise only drops PT_INTERP, which the PS5 link script has none of). Learned from EglantinePS5's
 # tools/link-headless-native.sh; lld 21+ behaves this way by default.
+# LINK_EXTRA (optional): more linker flags, e.g. --error-limit=0 to list every undefined symbol.
+read -ra link_extra <<< "${LINK_EXTRA:-}"
 "$sdk_root/bin/prospero-lld" "${radv_linker_script[@]}" --eh-frame-hdr --no-dynamic-linker "${radv_link_flags[@]}" \
+    ${link_extra[@]+"${link_extra[@]}"} \
     --version-script "$native/app-symbols.map" --exclude-libs=ALL -e _start -o "$work/llvm-pie.elf" \
     "$work/obj/app_crt.o" "$work/obj/app_cpp_runtime.o" "${objects[@]}" "${stub_inputs[@]}" \
     ${tint_libs[@]+--start-group "${tint_libs[@]}" --end-group} \
