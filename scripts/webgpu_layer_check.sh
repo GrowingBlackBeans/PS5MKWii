@@ -18,7 +18,7 @@ out=/cache/build/webgpu-layer-check
 mkdir -p "$out"
 sources=(/src/ps5/webgpu/src/vk.cpp /src/ps5/webgpu/src/instance.cpp /src/ps5/webgpu/src/device.cpp
          /src/ps5/webgpu/src/buffer.cpp /src/ps5/webgpu/src/surface.cpp /src/ps5/webgpu/src/texture.cpp
-         /src/ps5/webgpu/src/shader.cpp /src/ps5/webgpu/src/bindgroup.cpp /src/ps5/webgpu/src/pipeline.cpp /src/ps5/webgpu/src/pass.cpp
+         /src/ps5/webgpu/src/shader.cpp /src/ps5/webgpu/src/bindgroup.cpp /src/ps5/webgpu/src/pipeline.cpp /src/ps5/webgpu/src/pass.cpp /src/ps5/webgpu/src/dawn_native.cpp
          /src/ps5/tint_compile.cpp)
 # Tint, for shader modules: its headers with the definitions Tint's own build uses (as scripts/build_full.sh), and the
 # host build's libraries (scripts/setup_tint.sh host); the PS5 compile below uses the same headers.
@@ -29,6 +29,7 @@ tint_flags=(-I /cache/deps/dawn -I /src/ps5 -DNDEBUG -DTINT_BUILD_GLSL_VALIDATOR
     -DTINT_BUILD_SPV_WRITER=1 -DTINT_BUILD_TINTD=0 -DTINT_BUILD_WGSL_READER=1 -DTINT_BUILD_WGSL_WRITER=1)
 mapfile -t tint_libs < <(find /cache/build/tint-host -name '*.a' | sort)
 flags=(-std=c++20 -O1 -g -Wall -Wextra -Werror -Wno-missing-field-initializers "${webgpu_flags[@]}" -I /src/ps5/webgpu/src
+       -I /src/ps5/webgpu/include
        "${tint_flags[@]}")
 link=(-Wl,--start-group "${tint_libs[@]}" -Wl,--end-group -lvulkan -lpthread)
 # Objects once, for both binaries below (Tint's headers make each compile slow).
@@ -77,7 +78,7 @@ echo "validation layer loaded, synchronization validation on: no messages (a bui
 pv=/cache/deps/PS5_Vulkan
 for src in "${sources[@]}"; do
     PS5_PAYLOAD_SDK=$pv/.deps/native/ps5-payload-sdk sh "$pv/tooling/prospero-clang18" -std=c++20 -O2 -Wall -Wextra \
-        -Werror -Wno-missing-field-initializers -fexceptions -frtti "${webgpu_flags[@]}" -I /src/ps5/webgpu/src "${tint_flags[@]}" \
+        -Werror -Wno-missing-field-initializers -fexceptions -frtti "${webgpu_flags[@]}" -I /src/ps5/webgpu/src -I /src/ps5/webgpu/include "${tint_flags[@]}" \
         -I "$pv/.deps/native/radv-release/include" -c "$src" -o "$out/ps5-$(basename "$src").o"
 done
 echo "WebGPU layer: compiles for the PS5 (${#sources[@]} files)"
@@ -85,7 +86,9 @@ echo "WebGPU layer: compiles for the PS5 (${#sources[@]} files)"
 # Progress against aurora's calls (build/webgpu/calls.tsv, from scripts/aurora_webgpu_calls.sh): which the layer defines.
 if [[ -f /src/build/webgpu/calls.tsv ]]; then
     cut -f1 /src/build/webgpu/calls.tsv | sort -u > "$out/calls.txt"
-    llvm-nm-18 --defined-only --extern-only --just-symbol-name "$out"/ps5-*.o | sort -u > "$out/defined.txt"
+    # Demangled, so the one C++ call (Dawn's DawnInstanceDescriptor constructor) matches by name too.
+    llvm-nm-18 --defined-only --extern-only --just-symbol-name --demangle "$out"/ps5-*.o | sed 's/()$//' | sort -u \
+        > "$out/defined.txt"
     done_count=$(comm -12 "$out/calls.txt" "$out/defined.txt" | wc -l)
     echo "aurora's WebGPU calls the layer defines: $done_count of $(wc -l < "$out/calls.txt")"
     comm -12 "$out/calls.txt" "$out/defined.txt" > /src/build/webgpu/implemented.txt

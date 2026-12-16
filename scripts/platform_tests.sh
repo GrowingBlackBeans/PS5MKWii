@@ -41,7 +41,7 @@ stage=/cache/stage/wiicompiled
 rm -rf "$stage"; mkdir -p "$stage"
 rsync -a --delete /src/third_party/wiicompiled/runtime "$stage/"
 for p in /src/ps5/patches/wiicompiled/*.patch; do
-    (cd "$stage" && git apply -p1 "$p")
+    (cd "$stage" && git apply -p1 --include='runtime/*' "$p") # the runtime only: aurora is not staged here
 done
 runtime=$stage/runtime
 

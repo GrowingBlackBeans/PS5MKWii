@@ -81,21 +81,30 @@ void WGPUDeviceImpl::flush_pending(std::vector<VkCommandBuffer> &into)
     pending = VK_NULL_HANDLE;
 }
 
-uint64_t WGPUDeviceImpl::submit(std::vector<VkCommandBuffer> buffers)
+uint64_t WGPUDeviceImpl::submit(std::vector<VkCommandBuffer> buffers, VkSemaphore wait, VkSemaphore signal)
 {
     std::vector<VkCommandBuffer> own;
     flush_pending(own);
     buffers.insert(buffers.begin(), own.begin(), own.end());
     const uint64_t serial = submitted + 1;
+    const VkSemaphore signals[2] = {timeline, signal};
+    const uint64_t signal_values[2] = {serial, 0}; // the binary semaphore's value is ignored
+    const uint64_t wait_value = 0;
+    const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkTimelineSemaphoreSubmitInfo timeline_info{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
-    timeline_info.signalSemaphoreValueCount = 1;
-    timeline_info.pSignalSemaphoreValues = &serial;
+    timeline_info.signalSemaphoreValueCount = signal != VK_NULL_HANDLE ? 2 : 1;
+    timeline_info.pSignalSemaphoreValues = signal_values;
+    timeline_info.waitSemaphoreValueCount = wait != VK_NULL_HANDLE ? 1 : 0;
+    timeline_info.pWaitSemaphoreValues = &wait_value;
     VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     info.pNext = &timeline_info;
     info.commandBufferCount = static_cast<uint32_t>(buffers.size());
     info.pCommandBuffers = buffers.data();
-    info.signalSemaphoreCount = 1;
-    info.pSignalSemaphores = &timeline;
+    info.signalSemaphoreCount = signal != VK_NULL_HANDLE ? 2 : 1;
+    info.pSignalSemaphores = signals;
+    info.waitSemaphoreCount = wait != VK_NULL_HANDLE ? 1 : 0;
+    info.pWaitSemaphores = &wait;
+    info.pWaitDstStageMask = &wait_stage;
     if (vk.vkQueueSubmit(vk_queue, 1, &info, VK_NULL_HANDLE) != VK_SUCCESS)
     {
         error(WGPUErrorType_Internal, "vkQueueSubmit failed");

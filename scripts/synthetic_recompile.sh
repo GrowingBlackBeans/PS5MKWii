@@ -17,7 +17,8 @@ rm -rf "$ws"; mkdir -p "$ws"
 # The workspace: WiiCompiled's runtime with our PS5 patches (the translator reads runtime/src for native
 # registrations), as upstream copies its runtime into a fresh stage.
 rsync -a "$upstream/runtime" "$ws/"
-for p in /src/ps5/patches/wiicompiled/*.patch; do (cd "$ws" && git apply -p1 "$p"); done
+# Only the runtime is staged here: patches to aurora (aurora-main/) wait for the build that stages it.
+for p in /src/ps5/patches/wiicompiled/*.patch; do (cd "$ws" && git apply -p1 --include='runtime/*' "$p"); done
 
 # 1 the synthetic DOL, exactly as Test-Recompilation.ps1 writes it
 python3 -I - "$ws" <<'EOF'

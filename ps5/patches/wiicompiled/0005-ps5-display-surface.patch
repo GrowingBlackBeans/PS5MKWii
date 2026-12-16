@@ -1,0 +1,23 @@
+PS5MKWii: on the PS5, aurora's surface is the console's display.
+
+SDL has no window system on the console (PS5MKWii's SDL shim reports the video driver "ps5"), so aurora found no
+surface source and made no surface. This names the display with PS5MKWii's WebGPU layer's own surface source
+(ps5/webgpu/include/ps5_webgpu.h, PS5WGPU_STYPE_SURFACE_SOURCE_DISPLAY, the same number), which presents through
+VK_KHR_display as Spike 2 does.
+
+--- a/aurora-main/lib/dawn/BackendBinding.cpp
++++ b/aurora-main/lib/dawn/BackendBinding.cpp
+@@ -18,6 +18,13 @@
+   return SetupWindowAndGetSurfaceDescriptorCocoa(window);
+ #else
+   const auto props = SDL_GetWindowProperties(window);
++#if defined(__PROSPERO__)
++  // PS5MKWii: the console's display, through PS5MKWii's WebGPU layer (PS5WGPU_STYPE_SURFACE_SOURCE_DISPLAY).
++  (void)props;
++  std::shared_ptr<wgpu::ChainedStruct> desc = std::make_shared<wgpu::ChainedStruct>();
++  desc->sType = static_cast<wgpu::SType>(0x50530001);
++  return desc;
++#endif
+ #if defined(SDL_PLATFORM_ANDROID)
+   std::shared_ptr<wgpu::SurfaceSourceAndroidNativeWindow> desc =
+       std::make_shared<wgpu::SurfaceSourceAndroidNativeWindow>();

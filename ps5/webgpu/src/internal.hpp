@@ -46,6 +46,15 @@ namespace ps5wgpu
     X(vkGetPhysicalDeviceFeatures2)                                                                                  \
     X(vkGetPhysicalDeviceQueueFamilyProperties)                                                                      \
     X(vkGetPhysicalDeviceMemoryProperties)                                                                           \
+    X(vkDestroySurfaceKHR) \
+    X(vkGetPhysicalDeviceSurfaceSupportKHR) \
+    X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) \
+    X(vkGetPhysicalDeviceSurfaceFormatsKHR) \
+    X(vkGetPhysicalDeviceSurfacePresentModesKHR) \
+    X(vkGetPhysicalDeviceDisplayPropertiesKHR) \
+    X(vkGetDisplayModePropertiesKHR) \
+    X(vkCreateDisplayPlaneSurfaceKHR) \
+    X(vkCreateHeadlessSurfaceEXT) \
     X(vkGetPhysicalDeviceFormatProperties)                                                                           \
     X(vkEnumerateDeviceExtensionProperties)                                                                          \
     X(vkCreateDevice)                                                                                                \
@@ -117,6 +126,13 @@ namespace ps5wgpu
     X(vkCmdBindIndexBuffer) \
     X(vkCmdDraw) \
     X(vkCmdDrawIndexed) \
+    X(vkCreateSwapchainKHR) \
+    X(vkDestroySwapchainKHR) \
+    X(vkGetSwapchainImagesKHR) \
+    X(vkAcquireNextImageKHR) \
+    X(vkQueuePresentKHR) \
+    X(vkCmdBlitImage) \
+    X(vkQueueWaitIdle) \
     X(vkCmdPipelineBarrier)
 
 struct Vk
@@ -218,13 +234,7 @@ struct WGPUInstanceImpl : ps5wgpu::Object
     unsigned fire_due(bool in_wait_any, const std::vector<uint64_t> *only = nullptr);
 };
 
-// The display surface (VK_KHR_display on the PS5). Its configure, acquire and present come with the presentation part;
-// the object and its reference counting are the core's.
-struct WGPUSurfaceImpl : ps5wgpu::Object
-{
-    ps5wgpu::Ref<WGPUInstanceImpl> instance;
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-};
+struct WGPUSurfaceImpl; // presentation: defined after textures
 
 struct WGPUAdapterImpl : ps5wgpu::Object
 {
@@ -287,7 +297,10 @@ struct WGPUDeviceImpl : ps5wgpu::Object
     uint32_t memory_type(uint32_t allowed, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags preferred) const;
 
     // A submit of these command buffers (after any pending ones), signalling the next timeline value.
-    uint64_t submit(std::vector<VkCommandBuffer> buffers);
+    // `wait` (a binary semaphore, waited for at transfer) and `signal` (another, signalled with the timeline): for
+    // presentation, which hands images to and from the display.
+    uint64_t submit(std::vector<VkCommandBuffer> buffers, VkSemaphore wait = VK_NULL_HANDLE,
+                    VkSemaphore signal = VK_NULL_HANDLE);
 
     ~WGPUDeviceImpl() override;
 };
@@ -516,6 +529,32 @@ struct WGPURenderPassEncoderImpl : ps5wgpu::Object
     uint32_t width = 0, height = 0; // of the attachments: the default viewport and scissor
     bool ended = false;
     ~WGPURenderPassEncoderImpl() override = default;
+};
+
+// A surface: the console's display (VK_KHR_display) or, on the build machine, none (headless). The frame aurora draws
+// is an ordinary texture of the configured size; Present copies it into the next swapchain image (scaling if the
+// display's size differs), so swapchain images never meet the rest of the layer and its one-layout rule.
+struct WGPUSurfaceImpl : ps5wgpu::Object
+{
+    ps5wgpu::Ref<WGPUInstanceImpl> instance;
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    VkExtent2D display_extent{}; // a display surface's fixed size; zero when the swapchain takes any size
+
+    // While configured:
+    ps5wgpu::Ref<WGPUDeviceImpl> device;
+    WGPUSurfaceConfiguration config{};
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VkExtent2D extent{};
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    std::vector<VkImage> images;
+    std::vector<VkSemaphore> rendered;           // per image: the copy is done, the display may show it
+    std::vector<VkSemaphore> acquired;           // a ring: the image is ready to be written
+    std::vector<uint64_t> acquired_free_at;      // the submit after which each acquire semaphore may be used again
+    size_t next_acquire = 0;
+    ps5wgpu::Ref<WGPUTextureImpl> frame;          // what GetCurrentTexture hands out
+    WGPUSurfaceGetCurrentTextureStatus last = WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal;
+    void unconfigure();
+    ~WGPUSurfaceImpl() override;
 };
 
 // aurora never makes one (no timestamp or occlusion features are offered); its wrappers only release null ones.

@@ -1,0 +1,15 @@
+/*
+ * PS5MKWii WebGPU layer: the layer's own additions to the WebGPU C API.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Surface sources: chain one (a bare WGPUChainedStruct with this sType) into WGPUSurfaceDescriptor. The values sit far
+ * from Dawn's own sTypes. ps5/patches/wiicompiled/0005 names the display one in aurora with the same number.
+ */
+#pragma once
+
+#include <webgpu/webgpu.h>
+
+// The console's display, through VK_KHR_display (VideoOut), as Spike 2 shows frames.
+#define PS5WGPU_STYPE_SURFACE_SOURCE_DISPLAY ((WGPUSType)0x50530001)
+// No screen at all (VK_EXT_headless_surface): presentation tested on the build machine.
+#define PS5WGPU_STYPE_SURFACE_SOURCE_HEADLESS ((WGPUSType)0x50530002)

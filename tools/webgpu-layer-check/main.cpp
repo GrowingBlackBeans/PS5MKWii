@@ -2,6 +2,9 @@
 // layer, synchronization validation on (scripts/webgpu_layer_check.sh). It drives the layer through Dawn's C++ API, as
 // aurora does: aurora's startup sequence, then what the core promises. One line per check; exit 1 on any failure.
 #include <webgpu/webgpu_cpp.h>
+#include <dawn/native/DawnNative.h>
+
+#include "ps5_webgpu.h"
 
 #include <array>
 #include <atomic>
@@ -1101,6 +1104,81 @@ int main()
             wgpu::CommandBuffer c = e.Finish();
             check(g_errors.load() == before + 1, "a draw without a pipeline reports one validation error");
         }
+    }
+
+    // ---- presentation: a headless surface stands in for the console's display ----
+    {
+        wgpu::ChainedStruct headless;
+        headless.sType = static_cast<wgpu::SType>(PS5WGPU_STYPE_SURFACE_SOURCE_HEADLESS);
+        wgpu::SurfaceDescriptor sd{.nextInChain = &headless};
+        wgpu::Surface surface = g_instance.CreateSurface(&sd);
+        wgpu::SurfaceCapabilities caps;
+        const bool have_caps = surface && surface.GetCapabilities(adapter, &caps) == wgpu::Status::Success;
+        bool fifo = false;
+        for (size_t i = 0; have_caps && i < caps.presentModeCount; ++i)
+            fifo = fifo || caps.presentModes[i] == wgpu::PresentMode::Fifo;
+        check(have_caps && caps.formatCount > 0 && fifo, "a surface, its formats and present modes (Fifo among them)");
+
+        // Configured as aurora does, then three frames drawn and shown; again in a format the display lacks, which
+        // the layer converts (and scales, when sizes differ) as it copies each frame out.
+        std::vector<wgpu::TextureFormat> formats{caps.formatCount > 0 ? caps.formats[0] : wgpu::TextureFormat::BGRA8Unorm};
+        for (wgpu::TextureFormat f : {wgpu::TextureFormat::RGBA8Unorm, wgpu::TextureFormat::BGRA8Unorm,
+                                      wgpu::TextureFormat::RGB10A2Unorm, wgpu::TextureFormat::R8Unorm})
+        {
+            bool offered = false;
+            for (size_t i = 0; i < caps.formatCount; ++i)
+                offered = offered || caps.formats[i] == f;
+            if (!offered)
+            {
+                formats.push_back(f); // the first the display lacks: converted as each frame is copied out
+                break;
+            }
+        }
+        int shown = 0, wanted = 0;
+        for (wgpu::TextureFormat format : formats)
+        {
+            wgpu::SurfaceConfiguration config{.device = device, .format = format,
+                                              .usage = wgpu::TextureUsage::RenderAttachment, .width = 64, .height = 48,
+                                              .presentMode = wgpu::PresentMode::Fifo};
+            surface.Configure(&config);
+            for (int frame = 0; frame < 3; ++frame)
+            {
+                ++wanted;
+                wgpu::SurfaceTexture st;
+                surface.GetCurrentTexture(&st);
+                if (st.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal || !st.texture ||
+                    st.texture.GetWidth() != 64 || st.texture.GetHeight() != 48)
+                    continue;
+                wgpu::CommandEncoder e = device.CreateCommandEncoder();
+                wgpu::RenderPassColorAttachment c{.view = st.texture.CreateView(), .loadOp = wgpu::LoadOp::Clear,
+                                                  .storeOp = wgpu::StoreOp::Store,
+                                                  .clearValue = {0.1 * frame, 0.2, 0.6, 1.0}};
+                wgpu::RenderPassDescriptor rpd{.colorAttachmentCount = 1, .colorAttachments = &c};
+                wgpu::RenderPassEncoder pass = e.BeginRenderPass(&rpd);
+                pass.End();
+                wgpu::CommandBuffer cb = e.Finish();
+                queue.Submit(1, &cb);
+                if (surface.Present() == wgpu::Status::Success)
+                    ++shown;
+            }
+        }
+        std::printf("     %zu configuration(s): %s\n", formats.size(),
+                    formats.size() > 1 ? "the display's own format, and one it lacks, converted on the way out"
+                                       : "the display's own format (it offers every candidate: no conversion run)");
+        check(shown == wanted, "frames drawn into the surface's texture and presented, every one");
+        surface.Unconfigure();
+        wgpu::SurfaceTexture after;
+        surface.GetCurrentTexture(&after);
+        check(after.status == wgpu::SurfaceGetCurrentTextureStatus::Error && !after.texture,
+              "after Unconfigure, no texture is handed out");
+    }
+    {
+        // aurora's instance setup chains Dawn's own descriptor (Dawn toggles, validation level): accepted and passed over.
+        dawn::native::DawnInstanceDescriptor dawn_desc;
+        dawn_desc.backendValidationLevel = dawn::native::BackendValidationLevel::Disabled;
+        wgpu::InstanceDescriptor id{.nextInChain = &dawn_desc};
+        check(dawn_desc.sType == wgpu::SType::DawnInstanceDescriptor && static_cast<bool>(wgpu::CreateInstance(&id)),
+              "an instance made with Dawn's own descriptor chained, as aurora makes it");
     }
 
     check(g_errors.load() == 6, "no error reported but the six deliberate ones");

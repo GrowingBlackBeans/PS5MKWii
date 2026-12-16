@@ -87,13 +87,14 @@ extern "C" WGPUInstance wgpuCreateInstance(WGPUInstanceDescriptor const *descrip
         return nullptr;
     }
 
-    // Surface extensions when the platform has them: VK_KHR_display on the PS5, for the swapchain the surface part adds.
+    // Surface extensions when the platform has them: VK_KHR_display on the PS5; headless surfaces for the build machine's
+    // presentation checks.
     uint32_t count = 0;
     self->vk.vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
     std::vector<VkExtensionProperties> available(count);
     self->vk.vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
     std::vector<const char *> enabled;
-    for (const char *wanted : {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_DISPLAY_EXTENSION_NAME})
+    for (const char *wanted : {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_DISPLAY_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME})
         for (const auto &e : available)
             if (std::strcmp(e.extensionName, wanted) == 0)
                 enabled.push_back(wanted);
