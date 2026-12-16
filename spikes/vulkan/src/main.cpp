@@ -45,6 +45,7 @@ extern "C"
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
 int sceKernelDebugOutText(int channel, const char *text);
 int ps5_klog_capture_stderr(const char *prefix);
+int sceSystemServiceHideSplashScreen(void);
 }
 
 namespace
@@ -550,7 +551,13 @@ int main()
         ++frames;
         ++window_frames;
         if (frames == 1)
+        {
             report("PASS first frame presented");
+            // The system's splash screen covers the app until the app hides it (the first console run, 16 Dec, drew
+            // 18603 frames behind it). Hidden once the first frame is up, so the triangle replaces it directly.
+            const int hidden = sceSystemServiceHideSplashScreen();
+            report("%s splash screen hidden (result %d)", hidden == 0 ? "PASS" : "FAIL", hidden);
+        }
         const double now = seconds();
         if (now - window_start >= 10.0)
         {
