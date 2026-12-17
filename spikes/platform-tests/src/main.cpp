@@ -40,6 +40,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <climits>
+
+// The console's own realpath, reached past the app's (--wrap=realpath, ps5/platform/realpath_compat.c) for the probe.
+extern "C" char *__real_realpath(const char *path, char *resolved);
 
 namespace
 {
@@ -286,6 +290,29 @@ void probe_platform() noexcept
         const auto fstatus = std::filesystem::symlink_status(missing_file, fec);
         record("PROBE symlink_status_missing_file type %d error %d %s\n", static_cast<int>(fstatus.type()),
                fec.value(), fec.message().c_str());
+    }
+
+    // The safe save starts with std::filesystem::weakly_canonical, which libc++ answers with realpath (17 Dec: host_file
+    // and runtime_config_io still failed, every other step of the save works). __real_realpath is the console's own;
+    // plain realpath is the app's (ps5/platform/realpath_compat.c, --wrap=realpath). The paths are the app's own folder.
+    for (const bool console_own : {true, false})
+    {
+        const char *name = console_own ? "realpath_console_existing" : "realpath_app_existing";
+        if (g_killed_probes.count(name) != 0)
+            continue;
+        record("TRY %s\n", name);
+        char out[PATH_MAX] = {};
+        errno = 0;
+        const char *r = console_own ? __real_realpath(dir, out) : realpath(dir, out);
+        record("PROBE %s result %s errno %d %s\n", name, r != nullptr ? out : "(null)", errno, std::strerror(errno));
+    }
+    if (g_killed_probes.count("weakly_canonical_new_file") == 0)
+    {
+        record("TRY weakly_canonical_new_file\n");
+        std::error_code wec;
+        const auto canonical = std::filesystem::weakly_canonical(std::string(dir) + "/no-such-file.toml", wec);
+        record("PROBE weakly_canonical_new_file result %s error %d %s\n", wec ? "(none)" : canonical.c_str(),
+               wec.value(), wec.message().c_str());
     }
 
     int listener = -1;

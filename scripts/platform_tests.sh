@@ -48,8 +48,22 @@ runtime=$stage/runtime
 # The patched tests natively once more, with the PS5's file path switched on (ps5_publish.h: publishing without
 # link(2), which ends the app on the console), so WiiCompiled's own host_file and nand_settings tests check it here.
 ps5files=/cache/build/wc-tests-host-ps5files
-rm -rf "$ps5files"
+rm -rf "$ps5files"; mkdir -p "$ps5files.wrappers"
+# The app's realpath (ps5/platform/realpath_compat.c) first against the build machine's own...
+cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra /src/tools/realpath-check/main.c /src/ps5/platform/realpath_compat.c \
+    -o "$ps5files.wrappers/realpath-check"
+mkdir -p "$ps5files.wrappers/tree"; "$ps5files.wrappers/realpath-check" "$ps5files.wrappers/tree"
+# ...then bound into every test as on the console (--wrap, with the C++ library linked statically so its filesystem
+# code is bound too), with lstat and link: WiiCompiled's own host_file and runtime_config_io tests go through it.
+# symlink() is refused here (tools/realpath-check/no_symlinks.c): the wrappers rest on there being no links, as in an
+# app's storage on the console, so host_file's link part is skipped as it is there.
+wrapper_objects=()
+for src in /src/ps5/platform/posix_compat.c /src/ps5/platform/realpath_compat.c /src/tools/realpath-check/no_symlinks.c; do
+    cc -std=c11 -O2 -c "$src" -o "$ps5files.wrappers/$(basename "$src").o"
+    wrapper_objects+=("$ps5files.wrappers/$(basename "$src").o")
+done
 cmake -S "$runtime" -B "$ps5files" "${common[@]}" -DCMAKE_CXX_FLAGS=-DMKW_NO_HARD_LINKS=1 \
+    "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -Wl,--wrap=lstat,--wrap=link,--wrap=realpath,--wrap=symlink ${wrapper_objects[*]}" \
     > "$ps5files.configure.log" 2>&1 || { tail -20 "$ps5files.configure.log" >&2; exit 1; }
 ninja -C "$ps5files" > "$ps5files.build.log" 2>&1 || { grep -E 'error|FAILED' "$ps5files.build.log" | head -20 >&2; exit 1; }
 (cd "$ps5files" && ctest --output-on-failure -j8 > "$ps5files.ctest.log" 2>&1) || { tail -40 "$ps5files.ctest.log" >&2; exit 1; }

@@ -85,6 +85,16 @@ if [[ -f /src/$dir/prebuild.sh ]]; then
     # shellcheck source=/dev/null
     source "/src/$dir/prebuild.sh"
 fi
+# BOOT_TRACE=1: a breadcrumb trail of the app's start in /data/ps5mkwii/boot-trace.txt (ps5/diagnostics/boot_trace.c),
+# for a crash before the app's own log. It runs the startup routines itself and wraps main; never in a normal build.
+if [[ ${BOOT_TRACE:-0} == 1 ]]; then
+    cc -std=c11 -O2 -Wall -Wextra -c /src/ps5/diagnostics/boot_trace.c -o "$work/obj/ps5_boot_trace.o"
+    rm -f "$work/obj/libps5mkwii_boot_trace.a"
+    llvm-ar-18 rcs "$work/obj/libps5mkwii_boot_trace.a" "$work/obj/ps5_boot_trace.o"
+    objects+=(--whole-archive "$work/obj/libps5mkwii_boot_trace.a" --no-whole-archive)
+    LINK_EXTRA="${LINK_EXTRA:-} --wrap=main"
+    echo "BOOT_TRACE: breadcrumb trail built in (/data/ps5mkwii/boot-trace.txt)"
+fi
 while IFS= read -r -d '' s; do
     rel=${s#"$work/"}; o=$work/obj/${rel//\//_}.o
     case $s in

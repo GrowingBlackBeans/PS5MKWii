@@ -4,9 +4,9 @@ plan=${PLATFORM_TESTS_PLAN:-/cache/build/wc-tests-x64/plan.json}
 [[ -f $plan ]] || { echo "no test plan: run scripts/platform_tests.sh, not build_full.sh directly" >&2; exit 2; }
 mapfile -t ptest_objects < <(python3 -I /src/scripts/platform_tests_build.py "$plan" "$work" "$pv" "$sdk_root")
 objects+=("${ptest_objects[@]}")
-# PS5MKWii's POSIX fixes for the console (ps5/platform: lstat answered by stat, link refused), bound with --wrap as the link recipe
+# PS5MKWii's POSIX fixes for the console (ps5/platform: lstat answered by stat, link refused, realpath worked out by the app), bound with --wrap as the link recipe
 # binds libc names (build_full.sh reads LINK_EXTRA at the link).
-LINK_EXTRA="${LINK_EXTRA:-} --wrap=lstat --wrap=link"
+LINK_EXTRA="${LINK_EXTRA:-} --wrap=lstat --wrap=link --wrap=realpath"
 # They go in an archive: the link's --exclude-libs=ALL keeps archive symbols internal, so __wrap_lstat is not exported
 # (the PS5 packaging tool refuses app exports), as with the platform layer's own wrappers.
 platform_objects=()

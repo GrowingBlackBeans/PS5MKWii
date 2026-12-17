@@ -1,0 +1,198 @@
+/*
+ * PS5MKWii: a breadcrumb trail of an app's start, for a crash that leaves no log.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * 17 Dec 2026: the whole product (PPSA98635) ended at once with the console's error CE-108255-1 and wrote nothing, so
+ * it died before WiiCompiled opens its own console.log. Between the console loading the app and that log, the app runs
+ * 71 startup routines (C++ constructors and C constructors such as WiiCompiled's CPU check) and the start of main.
+ *
+ * Built in only on request (scripts/build_full.sh with BOOT_TRACE=1). It writes /data/ps5mkwii/boot-trace.txt, one
+ * line per step, each written and flushed to disk before the step runs, so the last line names where the app stopped:
+ *   - from the app's .preinit_array (the startup code runs it before any constructor, app_crt.cpp's _init), it runs the
+ *     .init_array routines itself, one line before and after each, with the routine's address in the app (map it with
+ *     llvm-nm on the app's *-llvm-pie.elf), and puts a routine that does nothing in each slot it has run, so the startup
+ *     code's own pass over .init_array runs nothing twice (the table is in the app's writable segment);
+ *   - main entered (--wrap=main) and main returned (catchReturnFromMain);
+ *   - a crash signal before WiiCompiled installs its own handlers: the signal, the faulting address and the instruction.
+ * Nothing that identifies the player is written: only step numbers, addresses inside the app, and errno or signal values.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+
+typedef void (*Initializer)(void);
+extern Initializer __init_array_start[] __attribute__((weak));
+extern Initializer __init_array_end[] __attribute__((weak));
+int __real_main(int argc, char **argv, char **envp);
+
+static const char kFolder[] = "/data/ps5mkwii";
+static const char kTrace[] = "/data/ps5mkwii/boot-trace.txt";
+
+/* An address inside the app, as llvm-nm on the unpackaged ELF shows it: the distance from this function, whose own
+ * address in the ELF is the first line of the trace ("anchor"). */
+static void anchor(void) {}
+
+static void append(const char *text, size_t length)
+{
+    const int f = open(kTrace, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (f < 0)
+        return;
+    (void)write(f, text, length);
+    (void)fsync(f);
+    (void)close(f);
+}
+
+/* Formatting without stdio or the allocator: nothing here may depend on what the routines being traced set up. */
+struct line
+{
+    char text[192];
+    size_t used;
+};
+
+static void put(struct line *l, const char *s)
+{
+    while (*s != '\0' && l->used + 1 < sizeof(l->text))
+        l->text[l->used++] = *s++;
+}
+
+static void put_hex(struct line *l, uint64_t v)
+{
+    char digits[17];
+    int n = 0;
+    do
+    {
+        digits[n++] = "0123456789abcdef"[v & 0xf];
+        v >>= 4;
+    } while (v != 0 && n < 16);
+    put(l, "0x");
+    while (n > 0 && l->used + 1 < sizeof(l->text))
+        l->text[l->used++] = digits[--n];
+}
+
+static void put_dec(struct line *l, long v)
+{
+    char digits[24];
+    int n = 0;
+    unsigned long u = v < 0 ? (unsigned long)(-v) : (unsigned long)v;
+    do
+    {
+        digits[n++] = (char)('0' + u % 10);
+        u /= 10;
+    } while (u != 0 && n < 22);
+    if (v < 0)
+        put(l, "-");
+    while (n > 0 && l->used + 1 < sizeof(l->text))
+        l->text[l->used++] = digits[--n];
+}
+
+static void put_offset(struct line *l, const void *address)
+{
+    const int64_t distance = (int64_t)((uintptr_t)address - (uintptr_t)&anchor);
+    put(l, distance < 0 ? "anchor-" : "anchor+");
+    put_hex(l, (uint64_t)(distance < 0 ? -distance : distance));
+}
+
+static void finish(struct line *l)
+{
+    put(l, "\n");
+    append(l->text, l->used);
+}
+
+static void nothing(void) {}
+
+static void on_crash(int signal_number, siginfo_t *info, void *context)
+{
+    struct line l = {.used = 0};
+    put(&l, "CRASH signal ");
+    put_dec(&l, signal_number);
+    put(&l, " address ");
+    put_hex(&l, (uint64_t)(uintptr_t)(info != NULL ? info->si_addr : NULL));
+#if defined(__PROSPERO__) || defined(__FreeBSD__)
+    if (context != NULL)
+    {
+        const ucontext_t *uc = (const ucontext_t *)context;
+        put(&l, " at ");
+        put_offset(&l, (const void *)(uintptr_t)uc->uc_mcontext.mc_rip);
+    }
+#else
+    (void)context;
+#endif
+    finish(&l);
+    signal(signal_number, SIG_DFL);
+    raise(signal_number);
+}
+
+static void trace_start(void)
+{
+    mkdir(kFolder, 0777);
+    const int f = open(kTrace, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (f >= 0)
+        (void)close(f);
+
+    struct line l = {.used = 0};
+    put(&l, "BOOT-TRACE 1 anchor ");
+    put_hex(&l, (uint64_t)(uintptr_t)&anchor);
+    put(&l, " (the runtime address; llvm-nm gives its address in the ELF)");
+    finish(&l);
+
+    static const int kSignals[] = {SIGILL, SIGSEGV, SIGBUS, SIGFPE, SIGSYS, SIGABRT, SIGTRAP};
+    for (size_t i = 0; i < sizeof(kSignals) / sizeof(kSignals[0]); ++i)
+    {
+        struct sigaction action;
+        memset(&action, 0, sizeof(action));
+        action.sa_sigaction = on_crash;
+        action.sa_flags = SA_SIGINFO;
+        sigemptyset(&action.sa_mask);
+        sigaction(kSignals[i], &action, NULL);
+    }
+
+    Initializer *first = __init_array_start, *last = __init_array_end;
+    const long count = first != NULL && last != NULL ? (long)(last - first) : 0;
+    l.used = 0;
+    put(&l, "STARTUP ROUTINES ");
+    put_dec(&l, count);
+    finish(&l);
+    for (long i = 0; i < count; ++i)
+    {
+        const Initializer routine = first[i];
+        l.used = 0;
+        put(&l, "RUN ");
+        put_dec(&l, i + 1);
+        put(&l, " ");
+        put_offset(&l, (const void *)routine);
+        finish(&l);
+        if (routine != NULL && routine != nothing)
+            routine();
+        first[i] = nothing;
+        l.used = 0;
+        put(&l, "OK ");
+        put_dec(&l, i + 1);
+        finish(&l);
+    }
+    l.used = 0;
+    put(&l, "STARTUP ROUTINES DONE");
+    finish(&l);
+}
+
+__attribute__((used, section(".preinit_array"))) static Initializer boot_trace_entry = trace_start;
+
+int __wrap_main(int argc, char **argv, char **envp)
+{
+    struct line l = {.used = 0};
+    put(&l, "MAIN ENTERED");
+    finish(&l);
+    return __real_main(argc, argv, envp);
+}
+
+void catchReturnFromMain(int status)
+{
+    struct line l = {.used = 0};
+    put(&l, "MAIN RETURNED ");
+    put_dec(&l, status);
+    finish(&l);
+}
