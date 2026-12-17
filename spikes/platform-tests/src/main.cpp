@@ -315,6 +315,32 @@ void probe_platform() noexcept
                wec.value(), wec.message().c_str());
     }
 
+    // 17 Dec (run 05): with realpath fixed, host_file gets past its first save and then ends the app. What it does next,
+    // most important first: the safe save fchmods its temporary file whenever it replaces an existing one (so every
+    // save after the first), then the test chmods a file and a folder, asks geteuid, and makes a symbolic link.
+    {
+        const std::string f = std::string(dir) + "/probe-mode", d = std::string(dir) + "/probe-mode-dir",
+                          l = std::string(dir) + "/probe-link";
+        unlink(f.c_str());
+        unlink(l.c_str());
+        rmdir(d.c_str());
+        const int made = open(f.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        try_probe("fchmod_file", [&] { return made >= 0 && fchmod(made, 0600) == 0; });
+        if (made >= 0)
+            close(made);
+        try_probe("chmod_file", [&] { return chmod(f.c_str(), 0600) == 0; });
+        mkdir(d.c_str(), 0755);
+        try_probe("chmod_directory", [&] { return chmod(d.c_str(), 0500) == 0 && chmod(d.c_str(), 0700) == 0; });
+        try_probe("geteuid", [&] {
+            record("PROBE geteuid_value %d\n", static_cast<int>(geteuid()));
+            return true;
+        });
+        try_probe("symlink_create", [&] { return symlink("probe-mode", l.c_str()) == 0; });
+        unlink(l.c_str());
+        unlink(f.c_str());
+        rmdir(d.c_str());
+    }
+
     int listener = -1;
     sockaddr_in address{};
     socklen_t length = sizeof(address);

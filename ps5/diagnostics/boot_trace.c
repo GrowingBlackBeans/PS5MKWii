@@ -10,8 +10,10 @@
  * line per step, each written and flushed to disk before the step runs, so the last line names where the app stopped:
  *   - from the app's .preinit_array (the startup code runs it before any constructor, app_crt.cpp's _init), it runs the
  *     .init_array routines itself, one line before and after each, with the routine's address in the app (map it with
- *     llvm-nm on the app's *-llvm-pie.elf), and puts a routine that does nothing in each slot it has run, so the startup
- *     code's own pass over .init_array runs nothing twice (the table is in the app's writable segment);
+ *     scripts/decode_boot_trace.sh names them). The startup code's own pass over .init_array must then run nothing twice:
+ *     the table's pages are made writable (mprotect) and each slot run is set to a routine that does nothing; the
+ *     console maps that segment read-only (17 Dec, run 04), so if mprotect is refused the trace calls main itself after
+ *     the routines and exits, as _start would, and the startup code's pass never comes;
  *   - main entered (--wrap=main) and main returned (catchReturnFromMain);
  *   - a crash signal before WiiCompiled installs its own handlers: the signal, the faulting address and the instruction.
  * Nothing that identifies the player is written: only step numbers, addresses inside the app, and errno or signal values.
@@ -24,11 +26,16 @@
 #include <sys/stat.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <sys/mman.h>
 
 typedef void (*Initializer)(void);
 extern Initializer __init_array_start[] __attribute__((weak));
 extern Initializer __init_array_end[] __attribute__((weak));
 int __real_main(int argc, char **argv, char **envp);
+int __wrap_main(int argc, char **argv, char **envp);
+void catchReturnFromMain(int status);
 
 static const char kFolder[] = "/data/ps5mkwii";
 static const char kTrace[] = "/data/ps5mkwii/boot-trace.txt";
@@ -157,6 +164,28 @@ static void trace_start(void)
     put(&l, "STARTUP ROUTINES ");
     put_dec(&l, count);
     finish(&l);
+
+    /* The table is in a segment the console maps read-only (17 Dec, run 04: writing a slot crashed). Ask for its pages
+     * to be writable; if the console refuses, the routines run here and main is called from here too (below), so
+     * the startup code's own pass over the table never comes. */
+    bool writable = false;
+    if (count > 0)
+    {
+        const uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE) > 0 ? (uintptr_t)sysconf(_SC_PAGESIZE) : 0x4000;
+        const uintptr_t from = (uintptr_t)first & ~(page - 1);
+        const uintptr_t to = ((uintptr_t)(first + count) + page - 1) & ~(page - 1);
+        errno = 0;
+        writable = mprotect((void *)from, to - from, PROT_READ | PROT_WRITE) == 0;
+        l.used = 0;
+        put(&l, writable ? "TABLE WRITABLE (mprotect ok)" : "TABLE READ-ONLY (mprotect errno ");
+        if (!writable)
+        {
+            put_dec(&l, errno);
+            put(&l, "): main will be called from the trace");
+        }
+        finish(&l);
+    }
+
     for (long i = 0; i < count; ++i)
     {
         const Initializer routine = first[i];
@@ -168,7 +197,8 @@ static void trace_start(void)
         finish(&l);
         if (routine != NULL && routine != nothing)
             routine();
-        first[i] = nothing;
+        if (writable)
+            first[i] = nothing;
         l.used = 0;
         put(&l, "OK ");
         put_dec(&l, i + 1);
@@ -177,6 +207,17 @@ static void trace_start(void)
     l.used = 0;
     put(&l, "STARTUP ROUTINES DONE");
     finish(&l);
+
+    if (!writable && count > 0)
+    {
+        /* As app_crt.cpp's _start does after _init: main, then catchReturnFromMain, then exit (which runs _fini, already
+         * registered with atexit). The real argv is not reachable from here; WiiCompiled reads only options after argv[0]. */
+        static char program[] = "/app0/eboot.bin";
+        static char *arguments[] = {program, NULL};
+        const int status = __wrap_main(1, arguments, NULL);
+        catchReturnFromMain(status);
+        exit(status);
+    }
 }
 
 __attribute__((used, section(".preinit_array"))) static Initializer boot_trace_entry = trace_start;
