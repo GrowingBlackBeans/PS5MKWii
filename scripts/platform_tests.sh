@@ -55,10 +55,10 @@ cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra /src/tools/realpath-check/main.c /sr
 mkdir -p "$ps5files.wrappers/tree"; "$ps5files.wrappers/realpath-check" "$ps5files.wrappers/tree"
 # ...then bound into every test as on the console (--wrap, with the C++ library linked statically so its filesystem
 # code is bound too), with lstat and link: WiiCompiled's own host_file and runtime_config_io tests go through it.
-# symlink() is refused here (tools/realpath-check/no_symlinks.c): the wrappers rest on there being no links, as in an
-# app's storage on the console, so host_file's link part is skipped as it is there.
+# symlink() is refused (posix_compat.c, as on the console, where it ends the app): the wrappers rest on there being no
+# links, so host_file's link part is skipped, as it is there.
 wrapper_objects=()
-for src in /src/ps5/platform/posix_compat.c /src/ps5/platform/realpath_compat.c /src/tools/realpath-check/no_symlinks.c; do
+for src in /src/ps5/platform/posix_compat.c /src/ps5/platform/realpath_compat.c; do
     cc -std=c11 -O2 -c "$src" -o "$ps5files.wrappers/$(basename "$src").o"
     wrapper_objects+=("$ps5files.wrappers/$(basename "$src").o")
 done

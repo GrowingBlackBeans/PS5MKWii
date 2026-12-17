@@ -35,3 +35,18 @@ int __wrap_link(const char *from, const char *to)
     errno = ENOTSUP;
     return -1;
 }
+
+/*
+ * symlink: on the console, symlink() ends the app too (17 Dec 2026, firmware 13.60: platform-test run 2026-12-17/07, the
+ * symlink_create probe, and host_file_tests reaching its symbolic-link part). WiiCompiled itself never makes one; libc++'s
+ * std::filesystem::create_symlink does, and callers handle a refusal (host_file_tests prints "symlink creation
+ * unavailable" and goes on). It fails with EPERM, as on a filesystem without links, which is also what the lstat and
+ * realpath fixes above assume. Bound with --wrap=symlink.
+ */
+int __wrap_symlink(const char *target, const char *path)
+{
+    (void)target;
+    (void)path;
+    errno = EPERM;
+    return -1;
+}

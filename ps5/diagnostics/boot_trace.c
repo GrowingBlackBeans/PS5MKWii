@@ -33,6 +33,8 @@
 typedef void (*Initializer)(void);
 extern Initializer __init_array_start[] __attribute__((weak));
 extern Initializer __init_array_end[] __attribute__((weak));
+extern Initializer __preinit_array_start[] __attribute__((weak));
+extern char __dso_handle[] __attribute__((weak, visibility("hidden"))); /* the app's link address 0 */
 int __real_main(int argc, char **argv, char **envp);
 int __wrap_main(int argc, char **argv, char **envp);
 void catchReturnFromMain(int status);
@@ -134,6 +136,51 @@ static void on_crash(int signal_number, siginfo_t *info, void *context)
     raise(signal_number);
 }
 
+/* 17 Dec (run 06): routine 22 called lroundf through an import slot the console had left 0, though the SDK's stub
+ * library lists it. So, before any routine runs, every empty slot is listed. The import slots (.got) sit just before
+ * .preinit_array in the same segment (the linker script's relro); 64 KiB back from it covers them, and any other 0 word
+ * there is dropped by scripts/decode_boot_trace.sh, which keeps only offsets the ELF's import relocations name. */
+static void scan_empty_imports(void)
+{
+    struct line l = {.used = 0};
+    if (__preinit_array_start == NULL || __dso_handle == NULL)
+    {
+        put(&l, "IMPORT SCAN unavailable");
+        finish(&l);
+        return;
+    }
+    const uintptr_t base = (uintptr_t)__dso_handle;
+    const uint64_t *end = (const uint64_t *)(void *)__preinit_array_start;
+    const uint64_t *slot = end - 0x10000 / sizeof(uint64_t);
+    put(&l, "IMPORT SCAN base ");
+    put_hex(&l, base);
+    put(&l, " empty slots (offsets in the ELF):");
+    finish(&l);
+    l.used = 0;
+    int on_line = 0, total = 0;
+    for (; slot < end; ++slot)
+    {
+        if (*slot != 0)
+            continue;
+        put(&l, on_line == 0 ? "EMPTY" : "");
+        put(&l, " ");
+        put_hex(&l, (uint64_t)((uintptr_t)slot - base));
+        ++total;
+        if (++on_line == 8)
+        {
+            finish(&l);
+            l.used = 0;
+            on_line = 0;
+        }
+    }
+    if (on_line != 0)
+        finish(&l);
+    l.used = 0;
+    put(&l, "IMPORT SCAN DONE zero words ");
+    put_dec(&l, total);
+    finish(&l);
+}
+
 static void trace_start(void)
 {
     mkdir(kFolder, 0777);
@@ -157,6 +204,8 @@ static void trace_start(void)
         sigemptyset(&action.sa_mask);
         sigaction(kSignals[i], &action, NULL);
     }
+
+    scan_empty_imports();
 
     Initializer *first = __init_array_start, *last = __init_array_end;
     const long count = first != NULL && last != NULL ? (long)(last - first) : 0;

@@ -10,9 +10,16 @@ anchor=$(llvm-nm-18 "$elf" | awk '$3 == "anchor" && !found { print $1; found = 1
 [[ -n $anchor ]] || { echo "no boot-trace anchor in $elf: not a BOOT_TRACE=1 build" >&2; exit 2; }
 symbols=$(mktemp)
 llvm-nm-18 -n --defined-only "$elf" | awk '$2 ~ /^[tTwW]$/' | llvm-cxxfilt-18 > "$symbols"
-python3 -I - "$trace" "$symbols" "$anchor" <<'EOF'
+imports=$(mktemp)  # import slot -> name, for the trace's EMPTY lines
+llvm-readelf-18 -rW "$elf" | awk '$3 == "R_X86_64_GLOB_DAT" || $3 == "R_X86_64_JUMP_SLOT" || $3 == "R_X86_64_64" { print $1, $5 }' > "$imports"
+python3 -I - "$trace" "$symbols" "$anchor" "$imports" <<'EOF'
 import bisect, re, sys
 trace, symbols, anchor = sys.argv[1], sys.argv[2], int(sys.argv[3], 16)
+slots = {}
+for line in open(sys.argv[4]):
+    parts = line.split()
+    if len(parts) == 2:
+        slots[int(parts[0], 16)] = parts[1]
 table = []
 for line in open(symbols):
     parts = line.rstrip("\n").split(" ", 2)
@@ -31,8 +38,17 @@ def replace(match):
     address = anchor + value if sign == "+" else anchor - value
     return f"{name(address)} [{address:#x}]"
 lines = [l.rstrip("\n") for l in open(trace, errors="replace")]
+empty = []
 for l in lines:
+    if l.startswith("EMPTY"):
+        empty += [int(x, 16) for x in l.split()[1:]]
+        continue
     print(re.sub(r"anchor([+-])0x([0-9a-f]+)", replace, l))
+named = sorted({slots[o] for o in empty if o in slots})
+if empty:
+    print(f"IMPORTS THE CONSOLE LEFT EMPTY: {len(named)} (of {len(empty)} zero words scanned)")
+    for n in named:
+        print("  " + n)
 last = next((l for l in reversed(lines) if l.strip()), "(empty)")
 print("---")
 if last.startswith("RUN "):
@@ -42,4 +58,4 @@ elif last.startswith("CRASH"):
 else:
     print("last line: " + last)
 EOF
-rm -f "$symbols"
+rm -f "$symbols" "$imports"
