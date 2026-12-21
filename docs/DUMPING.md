@@ -35,7 +35,11 @@ in Wii mode (vWii).
   the two parts and join them on the Mac.
 
 ## Where it goes
-**Never inside this repository.** Keep it in a private folder outside it, for example `~/PS5MKWii-private/disc/`.
-The builder will take its path as an argument. `tools/verify_clean.py` and the pre-push hook refuse disc
-images and extracted game files. The image stays encrypted on disk; WiiCompiled's setup (nodtool) extracts
+**In `disc/`, at the top of the main project folder** (not in a worktree, which gets deleted). Git ignores that folder and
+every disc image type, so it stays on this Mac. If a file is forced past that, `tools/verify_clean.py` (run before every
+commit) and the pre-push hook refuse disc images and extracted game files.
+
+**Keep the verified dump on the USB stick too.** `git clean -x` deletes ignored files, `disc/` included.
+
+The builder will take the image's path as an argument. The image stays encrypted on disk; WiiCompiled's setup (nodtool) extracts
 `main.dol`, `StaticR.rel` and the game files from it when it runs.
