@@ -39,7 +39,7 @@ in Wii mode (vWii).
 every disc image type, so it stays on this Mac. If a file is forced past that, `tools/verify_clean.py` (run before every
 commit) and the pre-push hook refuse disc images and extracted game files.
 
-**Keep the verified dump on the USB stick too.** `git clean -x` deletes ignored files, `disc/` included.
+**Keep a second copy of the verified dump elsewhere** (the USB stick, or the machine that joined it). `git clean -x` deletes ignored files, `disc/` included.
 
 The builder will take the image's path as an argument. The image stays encrypted on disk; WiiCompiled's setup (nodtool) extracts
 `main.dol`, `StaticR.rel` and the game files from it when it runs.
