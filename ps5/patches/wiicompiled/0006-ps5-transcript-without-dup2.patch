@@ -1,0 +1,55 @@
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -475,8 +475,52 @@
+             state.file << argv[i];
+         }
+         state.file << "\n";
++        state.file.flush();
++    }
++
++#if defined(__PROSPERO__)
++    // PS5MKWii: the console refuses dup2 (EPERM), so the pipe below cannot take over descriptors 1 and 2, and the
++    // transcript used to give up after the argv line (run 2026-12-21/04). Without touching descriptors, as the
++    // platform tests capture output: libc++'s cout, cerr and clog write through this transcript's own writer, and the
++    // C streams stdout and stderr become a stream on stdio.log beside console.log (console.log is not opened for
++    // appending, so a second handle on it would overwrite lines).
++    {
++        struct TranscriptBuffer final : std::streambuf {
++            explicit TranscriptBuffer(ProcessTranscriptState& owner) : owner_(owner) {}
++            int_type overflow(int_type ch) override {
++                if (traits_type::eq_int_type(ch, traits_type::eof())) {
++                    return traits_type::not_eof(ch);
++                }
++                const char c = traits_type::to_char_type(ch);
++                WriteProcessTranscriptChunk(owner_, &c, 1);
++                return ch;
++            }
++            std::streamsize xsputn(const char* data, std::streamsize count) override {
++                if (count > 0) {
++                    WriteProcessTranscriptChunk(owner_, data, static_cast<size_t>(count));
++                }
++                return count;
++            }
++            ProcessTranscriptState& owner_;
++        };
++        static TranscriptBuffer transcriptBuffer(state);
++        std::cout.rdbuf(&transcriptBuffer);
++        std::cerr.rdbuf(&transcriptBuffer);
++        std::clog.rdbuf(&transcriptBuffer);
++
++        const std::filesystem::path stdioPath = path.parent_path() / "stdio.log";
++        if (FILE* const stdioFile = std::fopen(stdioPath.string().c_str(), "w")) {
++            std::setvbuf(stdioFile, nullptr, _IOLBF, 0);
++            std::fflush(stdout);
++            std::fflush(stderr);
++            stdout = stdioFile;
++            stderr = stdioFile;
++        }
++        state.file << "[runtime] transcript: C++ streams here, C streams in stdio.log (no dup2 on this console)\n";
+         state.file.flush();
++        return;
+     }
++#endif
+ 
+     state.savedStdoutFd = DuplicateFileDescriptor(GetFileDescriptor(stdout));
+     state.savedStderrFd = DuplicateFileDescriptor(GetFileDescriptor(stderr));

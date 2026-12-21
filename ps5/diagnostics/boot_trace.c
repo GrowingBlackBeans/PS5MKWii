@@ -133,6 +133,31 @@ static void on_crash(int signal_number, siginfo_t *info, void *context)
     (void)context;
 #endif
     finish(&l);
+#if defined(__PROSPERO__) || defined(__FreeBSD__)
+    /* 21 Dec (run 04): a crash inside a system library names no caller. So the stack above the crash is scanned for
+     * words that point into the app (from its start to its startup tables: code and read-only data), most likely the
+     * return addresses of the calls that led there: a rough backtrace, nearest first. Up to 24, in 16 KiB. */
+    if (context != NULL)
+    {
+        const ucontext_t *uc = (const ucontext_t *)context;
+        const uintptr_t low = (uintptr_t)__dso_handle, high = (uintptr_t)__preinit_array_start;
+        const uintptr_t *word = (const uintptr_t *)(uintptr_t)uc->uc_mcontext.mc_rsp;
+        int found = 0;
+        for (int i = 0; i < 2048 && found < 24 && low != 0 && high > low; ++i)
+        {
+            const uintptr_t value = word[i];
+            if (value > low && value < high)
+            {
+                struct line s = {.used = 0};
+                put(&s, "STACK ");
+                put_dec(&s, found++);
+                put(&s, " ");
+                put_offset(&s, (const void *)value);
+                finish(&s);
+            }
+        }
+    }
+#endif
     signal(signal_number, SIG_DFL);
     raise(signal_number);
 }
@@ -272,11 +297,22 @@ static void trace_start(void)
 
 __attribute__((used, section(".preinit_array"))) static Initializer boot_trace_entry = trace_start;
 
-int __wrap_main(int argc, char **argv, char **envp)
+/* The steps of the exit, marked (21 Dec, run 04: a crash after main returned). Exit handlers run last-registered first:
+ * the one registered after main returns runs first; the one registered before main runs after the runtime's own
+ * handler (which main registers) and before the destructors of the statics built during start-up, then _fini. */
+static void say(const char *text)
 {
     struct line l = {.used = 0};
-    put(&l, "MAIN ENTERED");
+    put(&l, text);
     finish(&l);
+}
+static void exit_started(void) { say("EXIT STARTED (the runtime's exit handler next)"); }
+static void exit_past_runtime_handler(void) { say("EXIT: runtime's handler done; destructors of start-up statics next"); }
+
+int __wrap_main(int argc, char **argv, char **envp)
+{
+    say("MAIN ENTERED");
+    (void)atexit(exit_past_runtime_handler);
     return __real_main(argc, argv, envp);
 }
 
@@ -286,4 +322,5 @@ void catchReturnFromMain(int status)
     put(&l, "MAIN RETURNED ");
     put_dec(&l, status);
     finish(&l);
+    (void)atexit(exit_started);
 }
