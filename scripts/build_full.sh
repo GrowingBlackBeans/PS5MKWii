@@ -195,6 +195,23 @@ if [[ -n $wrappers ]]; then
     printf '  %s\n' $wrappers >&2
     exit 1
 fi
+# And no import may rest on libkernel_sys or libScePosixForWebKit alone: on the console those left fork, isatty, mkstemp,
+# pathconf and readlink empty, so a call jumps to address 0 (21 Dec 2026: the whole product's boot trace, run
+# 2026-12-21/01; ps5/platform/missing_imports.c gives the app its own). Only the names below were seen filled in there.
+# A new name here needs the app's own version (--wrap), or a console run showing it filled in (BOOT_TRACE=1 lists every
+# empty import), before it joins the list.
+console_proven_only_there="fchown"
+untrusted=$(comm -23 \
+    <(llvm-nm-18 -u "$work/llvm-pie.elf" | awk '$1 == "U" { print $2 }' | sort -u) \
+    <(for lib in "$sdk_root"/target/lib/*.so ${stub_inputs[@]+"${stub_inputs[@]}"}; do
+          case $(basename "$lib" .so) in libkernel_sys|libScePosixForWebKit) continue ;; esac
+          llvm-nm-18 -D --defined-only "$lib" 2>/dev/null; done | awk '{ print $NF }' | sort -u) |
+    grep -vxF -f <(tr ' ' '\n' <<< "$console_proven_only_there") || true)
+if [[ -n $untrusted ]]; then
+    echo "these imports come only from libkernel_sys or libScePosixForWebKit, which the console may leave empty:" >&2
+    printf '  %s\n' $untrusted >&2
+    exit 1
+fi
 "$tool" link --in "$work/llvm-pie.elf" --out "$work/eboot.elf" --stub-dir "$sdk_root/target/lib" "${stub_args[@]}" \
     --module-sdk "$module_sdk" --companion-sdk "$companion_sdk" --file-name eboot.elf
 

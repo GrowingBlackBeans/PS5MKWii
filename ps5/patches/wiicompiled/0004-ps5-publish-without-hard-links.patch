@@ -57,18 +57,22 @@
      std::filesystem::remove(temporary, ec);
 --- a/runtime/include/ps5_publish.h
 +++ b/runtime/include/ps5_publish.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,49 @@
 +#pragma once
 +
 +// PS5MKWii: publish a file (or folder) without replacing what is already there, and without link(2).
 +//
 +// WiiCompiled publishes without replacing through link(2): host_file.h's exclusive publication, the first
 +// setting.txt in nand_settings.h, and NANDMove's cross-mount copy in nand_api.cpp. On the PS5, link() ends the app
-+// (16 Dec 2026, firmware 13.60: PS5MKWii's platform-test run 09), so there the target is first created exclusively as
-+// a placeholder (O_EXCL for a file, mkdir for a folder: either fails with EEXIST if anything is there, leaving it
-+// untouched, as link does), and the finished file or folder is then renamed over the placeholder (rename(2) replaces
-+// a file or an empty folder in one step). Both steps are shown to work on the console (runs 10 and 11). Between them
-+// the target exists but is empty; WiiCompiled checks what it reads back, as after any interrupted save.
++// (16 Dec 2026, firmware 13.60: PS5MKWii's platform-test run 09). Here the finished file or folder is renamed onto the
++// target only if nothing is there, the check and the rename made one step by a lock in this process: rename(2) shows the
++// complete file at once, so no reader ever sees an empty or partial one, and a target already there is left untouched
++// (EEXIST), as link does. Between processes the check and the rename are two steps; a PS5 app runs once, so no second
++// process can be there.
++//
++// 21 Dec 2026: the first version created the target first as an empty placeholder (O_EXCL) and renamed over it, and
++// a launch that looked in between read an empty setting.txt (nand_settings_tests' 16 concurrent boots failed 9 times
++// in 50 with this path on the build machine).
 +//
 +// MKW_NO_HARD_LINKS selects this path. The PS5 always does; defining it elsewhere runs the same code (the build
 +// machine tests it that way).
@@ -80,30 +84,24 @@
 +#if defined(MKW_NO_HARD_LINKS) && !defined(_WIN32)
 +#include <cerrno>
 +#include <cstdio>
-+#include <fcntl.h>
++#include <mutex>
 +#include <sys/stat.h>
-+#include <unistd.h>
 +
 +namespace Ps5Publish {
 +
++inline std::mutex& Lock() {
++    static std::mutex lock;
++    return lock;
++}
++
 +// 0, or the errno that stopped it (EEXIST: the target was already there and is unchanged).
 +inline int WithoutReplacing(const char* from, const char* to, bool directory = false) {
-+    if (directory) {
-+        if (::mkdir(to, 0700) != 0) return errno;
-+    } else {
-+        const int placeholder = ::open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-+        if (placeholder < 0) return errno;
-+        ::close(placeholder);
-+    }
-+    if (::rename(from, to) != 0) {
-+        const int error = errno;
-+        if (directory) {
-+            ::rmdir(to);
-+        } else {
-+            ::unlink(to);
-+        }
-+        return error;
-+    }
++    (void)directory; // rename(2) moves a file or a folder alike onto a name that is free
++    std::lock_guard<std::mutex> guard(Lock());
++    struct stat existing;
++    if (::stat(to, &existing) == 0) return EEXIST;
++    if (errno != ENOENT) return errno;
++    if (::rename(from, to) != 0) return errno;
 +    return 0;
 +}
 +

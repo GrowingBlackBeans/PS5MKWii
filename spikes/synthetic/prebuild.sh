@@ -47,9 +47,9 @@ fi
 # The product's own PS5 setup (ps5/product: its data folder on /data), in the same archive as the platform fixes below.
 product_setup=(/src/ps5/product/*.c)
 
-# PS5MKWii's POSIX fixes for the console (ps5/platform: lstat answered by stat, link and symlink refused, realpath worked out by the app), bound with --wrap as the link recipe
+# PS5MKWii's POSIX fixes for the console (ps5/platform: lstat answered by stat, link and symlink refused, realpath and the imports the console leaves empty worked out by the app), bound with --wrap as the link recipe
 # binds libc names (build_full.sh reads LINK_EXTRA at the link).
-LINK_EXTRA="${LINK_EXTRA:-} --wrap=lstat --wrap=link --wrap=symlink --wrap=realpath --wrap=lroundf"
+LINK_EXTRA="${LINK_EXTRA:-} --wrap=lstat --wrap=link --wrap=symlink --wrap=realpath --wrap=readlink --wrap=isatty --wrap=pathconf --wrap=fork --wrap=mkstemp --wrap=lroundf"
 # They go in an archive: the link's --exclude-libs=ALL keeps archive symbols internal, so __wrap_lstat is not exported
 # (the PS5 packaging tool refuses app exports), as with the platform layer's own wrappers.
 platform_objects=()
