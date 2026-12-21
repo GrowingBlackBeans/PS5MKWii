@@ -51,6 +51,9 @@ if empty:
         print("  " + n)
 last = next((l for l in reversed(lines) if l.strip()), "(empty)")
 print("---")
+for l in lines:
+    if l.startswith("TERMINATE"):
+        print("UNCAUGHT C++ EXCEPTION: " + l[len("TERMINATE "):])
 if last.startswith("RUN "):
     print("LAST STEP STARTED AND NEVER FINISHED: " + re.sub(r"anchor([+-])0x([0-9a-f]+)", replace, last))
 elif last.startswith("CRASH"):

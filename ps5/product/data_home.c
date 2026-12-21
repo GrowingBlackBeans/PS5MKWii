@@ -11,7 +11,9 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
-__attribute__((constructor)) static void ps5mkwii_data_home(void)
+/* Priority 102: right after the CPU check (101), before every C++ static initialiser. At the default priority it ran
+ * 68th of 71, after the runtime's statics had already loaded the config through the fallback (run 2026-12-21/03). */
+__attribute__((constructor(102))) static void ps5mkwii_data_home(void)
 {
     static const char kDataHome[] = "/data/ps5mkwii";
     mkdir(kDataHome, 0777); /* already there after the first launch */

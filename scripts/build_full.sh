@@ -90,7 +90,9 @@ fi
 if [[ ${BOOT_TRACE:-0} == 1 ]]; then
     cc -std=c11 -O2 -Wall -Wextra -c /src/ps5/diagnostics/boot_trace.c -o "$work/obj/ps5_boot_trace.o"
     rm -f "$work/obj/libps5mkwii_boot_trace.a"
-    llvm-ar-18 rcs "$work/obj/libps5mkwii_boot_trace.a" "$work/obj/ps5_boot_trace.o"
+    cc -std=c++20 -O2 -Wall -Wextra -fexceptions -frtti -c /src/ps5/diagnostics/boot_trace_terminate.cpp \
+        -o "$work/obj/ps5_boot_trace_terminate.o"
+    llvm-ar-18 rcs "$work/obj/libps5mkwii_boot_trace.a" "$work/obj/ps5_boot_trace.o" "$work/obj/ps5_boot_trace_terminate.o"
     objects+=(--whole-archive "$work/obj/libps5mkwii_boot_trace.a" --no-whole-archive)
     LINK_EXTRA="${LINK_EXTRA:-} --wrap=main"
     echo "BOOT_TRACE: breadcrumb trail built in (/data/ps5mkwii/boot-trace.txt)"

@@ -46,7 +46,8 @@ static const char kTrace[] = "/data/ps5mkwii/boot-trace.txt";
  * address in the ELF is the first line of the trace ("anchor"). */
 static void anchor(void) {}
 
-static void append(const char *text, size_t length)
+void ps5mkwii_boot_trace_append(const char *text, size_t length);
+void ps5mkwii_boot_trace_append(const char *text, size_t length)
 {
     const int f = open(kTrace, O_WRONLY | O_CREAT | O_APPEND, 0644);
     if (f < 0)
@@ -109,7 +110,7 @@ static void put_offset(struct line *l, const void *address)
 static void finish(struct line *l)
 {
     put(l, "\n");
-    append(l->text, l->used);
+    ps5mkwii_boot_trace_append(l->text, l->used);
 }
 
 static void nothing(void) {}
