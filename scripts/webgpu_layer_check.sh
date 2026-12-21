@@ -15,6 +15,9 @@ source /src/scripts/aurora_deps.sh
 [[ -d /cache/deps/dawn/include ]] || { echo "run scripts/setup_tint.sh host first (it fetches Dawn)" >&2; exit 2; }
 dawn_headers
 out=/cache/build/webgpu-layer-check
+# Saved SPIR-V is named after Tint's version: the name must move with the pin.
+tint_commit=$(python3 -I -c 'import json; print(json.load(open("/src/port_config.json"))["renderer"]["tint"]["dawn_commit"])')
+grep -q "dawn-$tint_commit-" /src/ps5/tint_compile.hpp || { echo "ps5/tint_compile.hpp: output_version is not Tint's pinned commit" >&2; exit 1; }
 mkdir -p "$out"
 sources=(/src/ps5/webgpu/src/vk.cpp /src/ps5/webgpu/src/instance.cpp /src/ps5/webgpu/src/device.cpp
          /src/ps5/webgpu/src/buffer.cpp /src/ps5/webgpu/src/surface.cpp /src/ps5/webgpu/src/texture.cpp

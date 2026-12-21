@@ -34,7 +34,7 @@ objects+=(--whole-archive "$work/obj/libps5mkwii_webgpu.a" --no-whole-archive)
 # down. In an archive, so that __wrap_aurora_shutdown stays internal, as the platform fixes below.
 aurora_dir=$(sed -n 's/^MKW_AURORA_DIR:[A-Z]*=//p' "$cfg/CMakeCache.txt")
 cc -std=c++20 -O2 -Wall -Wextra -fexceptions -frtti -ffunction-sections -fdata-sections -DAURORA -DTARGET_PC=1 \
-    -I "$aurora_dir/include" -c "/src/$dir/frames/frame_loop.cpp" -o "$work/obj/synthetic_frame_loop.o"
+    -I "$aurora_dir/include" -I "$webgpu_include" -I /src/ps5/webgpu/include -c "/src/$dir/frames/frame_loop.cpp" -o "$work/obj/synthetic_frame_loop.o"
 rm -f "$work/obj/libps5mkwii_frames.a"
 llvm-ar-18 rcs "$work/obj/libps5mkwii_frames.a" "$work/obj/synthetic_frame_loop.o"
 objects+=(--whole-archive "$work/obj/libps5mkwii_frames.a" --no-whole-archive)

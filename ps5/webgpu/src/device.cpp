@@ -375,6 +375,13 @@ WGPUDeviceImpl *create_device(WGPUAdapterImpl *adapter, const WGPUDeviceDescript
     {
         d->uncaptured = descriptor->uncapturedErrorCallbackInfo;
         d->lost = descriptor->deviceLostCallbackInfo;
+        for (const WGPUChainedStruct *c = descriptor->nextInChain; c != nullptr; c = c->next)
+            if (c->sType == WGPUSType_DawnCacheDeviceDescriptor)
+            {
+                const auto *cache = reinterpret_cast<const WGPUDawnCacheDeviceDescriptor *>(c);
+                d->cache_load = cache->dawnLoadCacheDataCallbackInfo;
+                d->cache_store = cache->dawnStoreCacheDataCallbackInfo;
+            }
     }
     {
         std::lock_guard guard(adapter->instance->events_lock);

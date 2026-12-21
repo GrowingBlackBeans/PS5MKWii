@@ -20,6 +20,18 @@ extern "C" {
 // The mode a display surface shows its frames in: its largest, and the fastest of those. Asked of Vulkan with a short-lived
 // instance, so it answers before aurora has made one (the SDL shim's window size). False when there is no display.
 bool ps5wgpu_display_mode(uint32_t *width, uint32_t *height, uint32_t *refresh_millihertz);
+
+// What making shaders and pipelines has cost since the program started: shows whether a launch used the saved ones.
+typedef struct PS5WGPUCompileStats
+{
+    uint32_t shaders_translated; // WGSL modules Tint turned into SPIR-V
+    uint32_t shaders_loaded;     // modules whose SPIR-V came from the application's cache instead
+    double shader_ms;            // both together
+    uint32_t pipelines;
+    double pipeline_ms;
+    double slowest_pipeline_ms;
+} PS5WGPUCompileStats;
+void ps5wgpu_compile_stats(PS5WGPUCompileStats *stats);
 #ifdef __cplusplus
 }
 #endif

@@ -420,7 +420,10 @@ extern "C" WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice device, 
 
     auto *p = new WGPURenderPipelineImpl;
     p->layout = Ref<WGPUPipelineLayoutImpl>(descriptor->layout);
-    if (device->vk.vkCreateGraphicsPipelines(device->device, VK_NULL_HANDLE, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS)
+    const auto started = Clock::now();
+    const VkResult made = device->vk.vkCreateGraphicsPipelines(device->device, VK_NULL_HANDLE, 1, &ci, nullptr, &p->pipeline);
+    count_pipeline(started);
+    if (made != VK_SUCCESS)
     {
         p->pipeline = VK_NULL_HANDLE;
         release(p);
@@ -456,7 +459,10 @@ extern "C" WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice device
     ci.layout = descriptor->layout->layout;
     auto *p = new WGPUComputePipelineImpl;
     p->layout = Ref<WGPUPipelineLayoutImpl>(descriptor->layout);
-    if (device->vk.vkCreateComputePipelines(device->device, VK_NULL_HANDLE, 1, &ci, nullptr, &p->pipeline) != VK_SUCCESS)
+    const auto started = Clock::now();
+    const VkResult made = device->vk.vkCreateComputePipelines(device->device, VK_NULL_HANDLE, 1, &ci, nullptr, &p->pipeline);
+    count_pipeline(started);
+    if (made != VK_SUCCESS)
     {
         p->pipeline = VK_NULL_HANDLE;
         release(p);

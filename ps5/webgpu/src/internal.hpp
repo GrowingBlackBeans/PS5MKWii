@@ -23,6 +23,7 @@
 #include <webgpu/webgpu.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -223,6 +224,13 @@ struct Event
 };
 } // namespace ps5wgpu
 
+namespace ps5wgpu
+{
+using Clock = std::chrono::steady_clock;
+void count_shader(bool loaded, Clock::time_point started); // ps5wgpu_compile_stats (shader.cpp)
+void count_pipeline(Clock::time_point started);
+} // namespace ps5wgpu
+
 struct WGPUInstanceImpl : ps5wgpu::Object
 {
     ps5wgpu::Vk vk;
@@ -295,6 +303,9 @@ struct WGPUDeviceImpl : ps5wgpu::Object
     WGPULoggingCallbackInfo logging{};
     WGPUUncapturedErrorCallbackInfo uncaptured{};
     WGPUDeviceLostCallbackInfo lost{};
+    // The application's store for compiled shaders (Dawn's device cache; aurora keeps it in dawn_cache.db). May be absent.
+    WGPUDawnLoadCacheDataCallbackInfo cache_load{};
+    WGPUDawnStoreCacheDataCallbackInfo cache_store{};
     void log(WGPULoggingType type, const std::string &message);
     void error(WGPUErrorType type, const std::string &message);
 

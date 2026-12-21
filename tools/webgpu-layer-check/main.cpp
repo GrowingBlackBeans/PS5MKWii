@@ -15,6 +15,8 @@
 #include <cstring>
 #include <dirent.h>
 #include <fstream>
+#include <map>
+#include <span>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -23,6 +25,7 @@
 namespace
 {
 int g_failed = 0;
+std::map<std::string, std::vector<std::byte>> g_cache; // the application's shader cache, as aurora keeps one on disk
 std::atomic<int> g_errors{0};
 std::atomic<int> g_lost_destroyed{0};
 
@@ -245,6 +248,19 @@ int main()
                                 .minStorageBufferOffsetAlignment = std::max<uint32_t>(supported.minStorageBufferOffsetAlignment, 16),
                                 .maxImmediateSize = 64};
     wgpu::DeviceDescriptor dd{{.requiredFeatureCount = wanted.size(), .requiredFeatures = wanted.data(), .requiredLimits = &required}};
+    wgpu::DawnCacheDeviceDescriptor cache;
+    cache.SetDawnLoadCacheDataCallback([](std::span<const std::byte> key, std::span<std::byte> value) noexcept -> size_t {
+        const auto it = g_cache.find({reinterpret_cast<const char *>(key.data()), key.size()});
+        if (it == g_cache.end())
+            return 0;
+        if (value.size() == it->second.size())
+            std::memcpy(value.data(), it->second.data(), value.size());
+        return it->second.size();
+    });
+    cache.SetDawnStoreCacheDataCallback([](std::span<const std::byte> key, std::span<const std::byte> value) noexcept {
+        g_cache[{reinterpret_cast<const char *>(key.data()), key.size()}] = {value.begin(), value.end()};
+    });
+    dd.nextInChain = &cache;
     dd.SetUncapturedErrorCallback([](const wgpu::Device &, wgpu::ErrorType, wgpu::StringView message) {
         std::printf("     (error reported: %.*s)\n", static_cast<int>(message.length), message.data);
         ++g_errors;
@@ -272,6 +288,77 @@ int main()
     device.GetLimits(&device_limits);
     check(device_limits.minUniformBufferOffsetAlignment == required.minUniformBufferOffsetAlignment,
           "device limits keep the alignment asked for");
+
+    // ---- saved shaders: a module made before comes from the application's cache, and a damaged entry never does ----
+    {
+        const auto stats = [] {
+            PS5WGPUCompileStats s{};
+            ps5wgpu_compile_stats(&s);
+            return s;
+        };
+        // Runs a compute shader with a freshly made module: the value it writes proves the SPIR-V is whole.
+        const auto runs = [&](const char *code, uint32_t expected) {
+            wgpu::ShaderModule module = wgsl_module(device, code);
+            const wgpu::BindGroupLayoutEntry le{.binding = 0, .visibility = wgpu::ShaderStage::Compute,
+                                                .buffer = {.type = wgpu::BufferBindingType::Storage}};
+            const wgpu::BindGroupLayoutDescriptor ld{.entryCount = 1, .entries = &le};
+            wgpu::BindGroupLayout layout = device.CreateBindGroupLayout(&ld);
+            const wgpu::PipelineLayoutDescriptor pd{.bindGroupLayoutCount = 1, .bindGroupLayouts = &layout};
+            const wgpu::ComputePipelineDescriptor cd{.layout = device.CreatePipelineLayout(&pd),
+                                                     .compute = {.module = module, .entryPoint = "main"}};
+            wgpu::ComputePipeline pipeline = device.CreateComputePipeline(&cd);
+            const wgpu::BufferDescriptor bd{.usage = wgpu::BufferUsage::Storage | wgpu::BufferUsage::CopySrc, .size = 16};
+            wgpu::Buffer out = device.CreateBuffer(&bd);
+            const wgpu::BindGroupEntry be{.binding = 0, .buffer = out, .size = 16};
+            const wgpu::BindGroupDescriptor gd{.layout = layout, .entryCount = 1, .entries = &be};
+            wgpu::BindGroup group = device.CreateBindGroup(&gd);
+            if (!pipeline || !group)
+                return false;
+            wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+            wgpu::ComputePassEncoder pass = encoder.BeginComputePass();
+            pass.SetPipeline(pipeline);
+            pass.SetBindGroup(0, group);
+            pass.DispatchWorkgroups(1);
+            pass.End();
+            wgpu::CommandBuffer commands = encoder.Finish();
+            queue.Submit(1, &commands);
+            return read_back(device, queue, out, 16) == std::vector<uint32_t>(4, expected);
+        };
+        constexpr const char *a = "@group(0) @binding(0) var<storage, read_write> o: array<u32, 4>;\n"
+                                  "@compute @workgroup_size(4) fn main(@builtin(local_invocation_index) i: u32) { o[i] = 41u; }";
+        constexpr const char *b = "@group(0) @binding(0) var<storage, read_write> o: array<u32, 4>;\n"
+                                  "@compute @workgroup_size(4) fn main(@builtin(local_invocation_index) i: u32) { o[i] = 43u; }";
+        const auto s0 = stats();
+        check(runs(a, 41) && stats().shaders_translated == s0.shaders_translated + 1 && g_cache.size() == 1,
+              "a new shader is translated, runs, and is saved in the application's cache");
+        check(runs(a, 41) && stats().shaders_loaded == s0.shaders_loaded + 1 &&
+                  stats().shaders_translated == s0.shaders_translated + 1,
+              "the same shader again: loaded from the cache, not translated, and runs the same");
+        check(runs(b, 43) && g_cache.size() == 2, "a shader that differs by one digit gets its own entry");
+
+        // Damaged bytes all over the entry, and shorter lengths: refused, translated again, the entry repaired.
+        const auto whole = *g_cache.begin();
+        size_t refused = 0, tried = 0;
+        const auto try_damaged = [&](std::vector<std::byte> bytes) {
+            g_cache[whole.first] = std::move(bytes);
+            const uint32_t before = stats().shaders_translated;
+            wgsl_module(device, whole.first.substr(whole.first.find('\n') + 1));
+            refused += stats().shaders_translated == before + 1 && g_cache[whole.first] == whole.second;
+            ++tried;
+        };
+        const size_t step = std::max<size_t>(1, whole.second.size() / 97); // about 100 places, spread over the entry
+        for (size_t i = 0; i < whole.second.size(); i = i < 32 ? i + 1 : i + step)
+        {
+            auto damaged = whole.second;
+            damaged[i] ^= std::byte{0x10};
+            try_damaged(damaged);
+        }
+        for (size_t n = 1; n < whole.second.size(); n = n < 32 ? n + 1 : n + step)
+            try_damaged({whole.second.begin(), whole.second.begin() + static_cast<ptrdiff_t>(n)});
+        std::printf("     %zu damaged entries tried\n", tried);
+        check(tried > 100 && refused == tried, "a damaged or cut-off entry is refused, translated again and repaired");
+        g_cache.clear();
+    }
 
     // ---- an empty submit and the work-done future, as aurora idles the queue ----
     {

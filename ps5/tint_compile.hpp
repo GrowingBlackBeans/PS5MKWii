@@ -16,6 +16,10 @@
 
 namespace mkw::tint_compile
 {
+// Names what the SPIR-V depends on besides the WGSL: Tint's version (Dawn's commit, as in port_config.json) and the options
+// in tint_compile.cpp. SPIR-V saved under another name is not reused: raise the last number when those options change.
+inline constexpr char output_version[] = "dawn-1155e0ed531126f33a1279afa029349651ca1c93-options-1";
+
 // Call once before the first compile.
 void initialize();
 

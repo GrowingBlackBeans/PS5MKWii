@@ -31,7 +31,7 @@ done
 for s in /src/ps5/sdl/*.cpp; do
     "${cxx[@]}" -I "$native/_deps/sdl-src/include" -c "$s" -o "$out/$(basename "$s").o" &
 done
-"${cxx[@]}" -DAURORA -DTARGET_PC=1 -I "$aurora/include" -c /src/spikes/synthetic/frames/frame_loop.cpp -o "$out/frame_loop.o" &
+"${cxx[@]}" -DAURORA -DTARGET_PC=1 "${webgpu[@]}" -c /src/spikes/synthetic/frames/frame_loop.cpp -o "$out/frame_loop.o" &
 for job in $(jobs -p); do wait "$job"; done
 # aurora's surface: patch 0005's PS5 branch, with our layer's headless surface in place of the display.
 sed -e 's/defined(__PROSPERO__)/1/' -e 's/0x50530001/0x50530002/' "$aurora/lib/dawn/BackendBinding.cpp" > "$out/BackendBinding.cpp"
@@ -64,23 +64,37 @@ PY
 data=$(mktemp -d)
 export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
 export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT
+export MESA_SHADER_CACHE_DIR=$data/pipeline-cache
+# Twice with the same data folder: a short launch that makes the shaders, then a longer one, which must find them saved.
+# Both are shorter than on the console (540 frames, not 1440). Run this check by itself: software 4K needs every core.
+(cd "$native" && MKW_FRAME_SECTION=20 XDG_DATA_HOME=$data timeout 300 "$out/product") > "$out/cold.log" 2>&1 ||
+    { echo "the first launch failed" >&2; tail -20 "$out/cold.log" >&2; exit 1; }
+grep -E '^\[shaders\]' "$out/cold.log" | sed 's/^/first launch:  /'
 status=0
-(cd "$native" && XDG_DATA_HOME=$data timeout 900 "$out/product") > "$out/run.log" 2>&1 || status=$?
-grep -E '^\[frames\]|PIXELS|=> 0x' "$out/run.log" || true
+(cd "$native" && MKW_FRAME_SECTION=90 XDG_DATA_HOME=$data timeout 900 "$out/product") > "$out/run.log" 2>&1 || status=$?
+grep -E '^\[(frames|shaders)\]|PIXELS|=> 0x' "$out/run.log" || true
 if ((status)); then # name the functions of a crash's call stack
     sed -nE 's/^.*product\((.*)?\+?0x[0-9a-f]+\) ?\[0x[0-9a-f]+\]$/&/p; s/^.*product\(\+(0x[0-9a-f]+)\).*$/\1/p' "$out/run.log" |
         grep -oE '^0x[0-9a-f]+$|\(\+0x[0-9a-f]+\)' | tr -d '()+' | awk '!seen[$0]++' |
         llvm-symbolizer-18 --obj="$out/product" --functions --demangle | grep -v '^$' || true
 fi
-python3 -I - "$out/run.log" "$status" <<'PY'
+python3 -I - "$out/run.log" "$status" "$out/cold.log" <<'PY'
 import re, sys
 log, status = open(sys.argv[1], errors="replace").read(), int(sys.argv[2])
+cold = open(sys.argv[3], errors="replace").read()
 bad = []
+made = re.search(r"\[shaders\] COLD translated (\d+), loaded 0 ", cold)
+kept = re.search(r"\[shaders\] WARM translated (\d+), loaded (\d+) ", log)
+# At startup aurora prunes saved entries this launch has not used yet, among them a few it needs at the first frame.
+pruned = re.search(r"Pruned (\d+) stale Dawn cache entries", log)
+if not made or int(made[1]) == 0: bad.append("the first launch did not make its shaders")
+elif not kept or int(kept[1]) + int(kept[2]) != int(made[1]) or int(kept[1]) != int(pruned[1] if pruned else 0): bad.append("the second launch did not load the shaders the first one made")
+if re.search(r"Validation (Error|Warning)|VUID-|SYNC-HAZARD", cold): bad.append("the validation layer reported problems in the first launch")
 if status: bad.append(f"the product exited with {status}")
 if "=> 0x2a (42)" not in log: bad.append("the game's answer (42) is missing")
 if re.search(r"Validation (Error|Warning)|VUID-|SYNC-HAZARD", log): bad.append("the validation layer reported problems")
 end = re.search(r"\[frames\] (?:PASS|FAIL) drawn (\d+), refused (\d+), presented (\d+)", log)
-if not end or end[1] != "1440": bad.append("not every frame was drawn")
+if not end or end[1] != "540": bad.append("not every frame was drawn")
 pixels = [m.groups() for m in re.finditer(r"PIXELS (\d+) (\w{6}) (\w{6}) (\w{6})", log)]
 if any(c != a or c != b for _, c, a, b in pixels): bad.append("the colour does not fill the screen")
 seen = []

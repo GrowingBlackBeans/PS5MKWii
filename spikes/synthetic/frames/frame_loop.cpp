@@ -10,14 +10,20 @@
  * On the screen: red, green, blue, 4 s each (the order shows that no colour channels are swapped), then 12 s of a slow fade
  * (it shows that frames keep coming). Frames start on a 59.94 Hz clock, as the game's do. The log gets aurora's own
  * present timing every 4 s, and a last line: PASS when the display showed 59.94 frames a second, within 0.5.
+ *
+ * A [shaders] line says what shaders and pipelines cost this launch. The first launch of a build makes them (cold); the
+ * next should read them back from /data (warm), but for the two or so that aurora prunes at startup and then needs. MKW_FRAME_SECTION, for the rehearsal only, shortens the 4 s.
  */
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
 #include <dolphin/gx.h>
+#include "ps5_webgpu.h"
 
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <thread>
@@ -29,8 +35,12 @@ namespace
 using Clock = std::chrono::steady_clock;
 constexpr std::chrono::nanoseconds kPeriod{16683333}; // 1001/60000 s
 constexpr double kRate = 60000.0 / 1001.0;
-constexpr int kSection = 240; // frames, about 4 s
-constexpr int kFrames = 6 * kSection;
+const int kSection = [] { // frames, about 4 s
+    const char *asked = std::getenv("MKW_FRAME_SECTION");
+    const int frames = asked != nullptr ? std::atoi(asked) : 0;
+    return frames > 0 ? frames : 240;
+}();
+const int kFrames = 6 * kSection;
 constexpr int kWarmUp = 60; // the first second (pipelines being made) is not measured
 constexpr uint16_t kWidth = 640, kHeight = 528; // the whole GX framebuffer
 
@@ -58,6 +68,30 @@ AuroraPresentTiming timing()
     AuroraPresentTiming t{};
     aurora_get_present_timing(&t);
     return t;
+}
+
+// What the driver has saved, in the folder ps5/product/data_home.c chose: how many files, how large.
+void show_shaders()
+{
+    PS5WGPUCompileStats s{};
+    ps5wgpu_compile_stats(&s);
+    uintmax_t bytes = 0;
+    int files = 0;
+    if (const char *folder = std::getenv("MESA_SHADER_CACHE_DIR"))
+    {
+        std::error_code error;
+        for (std::filesystem::recursive_directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+            if (std::error_code size_error; it->is_regular_file(size_error))
+            {
+                const uintmax_t size = it->file_size(size_error);
+                bytes += size_error ? 0 : size;
+                ++files;
+            }
+    }
+    std::cout << "[shaders] " << (s.shaders_loaded > s.shaders_translated ? "WARM" : "COLD") << " translated "
+              << s.shaders_translated << ", loaded " << s.shaders_loaded << " in " << std::fixed << std::setprecision(1)
+              << s.shader_ms << " ms; pipelines " << s.pipelines << " in " << s.pipeline_ms << " ms, slowest "
+              << s.slowest_pipeline_ms << " ms; driver cache " << files << " files, " << bytes << " bytes" << std::endl;
 }
 
 void show_frames()
@@ -118,6 +152,9 @@ void show_frames()
 extern "C" void __wrap_aurora_shutdown()
 {
     if (aurora_get_window() != nullptr) // null when the graphics never started
+    {
         show_frames();
+        show_shaders();
+    }
     __real_aurora_shutdown();
 }
