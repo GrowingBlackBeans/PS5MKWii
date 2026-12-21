@@ -176,9 +176,14 @@ template <typename T> T *add_ref(T *object)
     return object;
 }
 
+// Set once the program is ending (device.cpp): from then on nothing is freed and Vulkan is not called. aurora keeps a few
+// objects in statics, whose destructors run inside exit(), when the driver's own statics may already be gone.
+extern std::atomic<bool> exiting;
+
 template <typename T> void release(T *object)
 {
-    if (object != nullptr && object->refs.fetch_sub(1, std::memory_order_acq_rel) == 1)
+    if (object != nullptr && object->refs.fetch_sub(1, std::memory_order_acq_rel) == 1 &&
+        !exiting.load(std::memory_order_acquire))
         delete object;
 }
 

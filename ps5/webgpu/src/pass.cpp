@@ -8,6 +8,8 @@
  */
 #include "internal.hpp"
 
+#include <cstdio>
+
 #include <algorithm>
 #include <cstring>
 
@@ -56,6 +58,15 @@ void set_viewport(const Vk &vk, VkCommandBuffer cmd, float x, float y, float w, 
 {
     const VkViewport v{x, y + h, w, -h, min_depth, max_depth};
     vk.vkCmdSetViewport(cmd, 0, 1, &v);
+}
+
+// aurora works out depths with fast-math, so the usual full clear (0xFFFFFF) comes as -6e-8 rather than 0 (21 Dec 2026,
+// scripts/frame_loop_check.sh). A PC never notices: release aurora turns Dawn's validation off. Vulkan does not allow it, so
+// a depth within rounding error of 0..1 is brought back into it; anything further out is still an error.
+float near_unit(float depth)
+{
+    constexpr float rounding = 1e-6f;
+    return depth < -rounding || depth > 1.0f + rounding ? depth : std::clamp(depth, 0.0f, 1.0f);
 }
 
 // A pass's commands go to its encoder only while the pass is open.
@@ -150,7 +161,7 @@ extern "C" WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEn
         const bool depth_kept = !wgpu_depth || ds->depthReadOnly;
         depth.loadOp = depth_kept ? VK_ATTACHMENT_LOAD_OP_LOAD : vk_load(ds->depthLoadOp);
         depth.storeOp = depth_kept ? VK_ATTACHMENT_STORE_OP_NONE : vk_store(ds->depthStoreOp);
-        depth.clearValue.depthStencil = {ds->depthClearValue, 0};
+        depth.clearValue.depthStencil = {near_unit(ds->depthClearValue), 0};
         const bool stencil_kept = !wgpu_stencil || ds->stencilReadOnly;
         stencil.loadOp = stencil_kept ? VK_ATTACHMENT_LOAD_OP_LOAD : vk_load(ds->stencilLoadOp);
         stencil.storeOp = stencil_kept ? VK_ATTACHMENT_STORE_OP_NONE : vk_store(ds->stencilStoreOp);
@@ -284,9 +295,14 @@ extern "C" void wgpuRenderPassEncoderSetViewport(WGPURenderPassEncoder pass, flo
     std::lock_guard guard(device->lock);
     if (open(pass) == nullptr)
         return;
+    minDepth = near_unit(minDepth);
+    maxDepth = near_unit(maxDepth);
     if (width < 0 || height < 0 || minDepth < 0 || maxDepth > 1 || minDepth > maxDepth)
     {
-        device->error(WGPUErrorType_Validation, "SetViewport: negative size, or depth outside 0..1");
+        char values[160];
+        std::snprintf(values, sizeof(values), " (x %g, y %g, width %g, height %g, depth %g..%g)", x, y, width, height, minDepth,
+                      maxDepth);
+        device->error(WGPUErrorType_Validation, std::string("SetViewport: negative size, or depth outside 0..1") + values);
         return;
     }
     set_viewport(device->vk, pass->encoder->cmd, x, y, width, height, minDepth, maxDepth);

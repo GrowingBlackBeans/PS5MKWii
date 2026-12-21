@@ -284,6 +284,21 @@ int main()
                                                  });
         check(wait(f, 1'000'000'000ull) && done, "empty submit, then OnSubmittedWorkDone through WaitAny");
     }
+    {
+        const wgpu::BufferDescriptor d{.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::CopySrc, .size = 64u << 20};
+        wgpu::Buffer from = device.CreateBuffer(&d), to = device.CreateBuffer(&d);
+        wgpu::CommandEncoder encoder = device.CreateCommandEncoder();
+        for (int i = 0; i < 4; ++i)
+            encoder.CopyBufferToBuffer(from, 0, to, 0, d.size);
+        wgpu::CommandBuffer copies = encoder.Finish();
+        queue.Submit(1, &copies);
+        bool done = false;
+        const auto f = queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
+                                                 [&](wgpu::QueueWorkDoneStatus s, wgpu::StringView) {
+                                                     done = s == wgpu::QueueWorkDoneStatus::Success;
+                                                 });
+        check(wait(f, UINT64_MAX) && done, "WaitAny without a time limit waits until the work is done");
+    }
 
     // ---- data through the GPU ----
     constexpr size_t bytes = 4096;

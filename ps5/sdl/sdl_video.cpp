@@ -2,8 +2,9 @@
  * PS5MKWii SDL shim: display, windows, Vulkan surface, OpenGL, the 2D renderer, mouse, keyboard and text input.
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The PS5 has one display and shows one full-screen picture, so there is one display (1920x1080) and every window
- * is that full screen: its size is the display's whatever was asked. The picture itself is Vulkan on VideoOut,
+ * The PS5 has one display and shows one full-screen picture, so there is one display and every window is
+ * that full screen: its size is the display's whatever was asked. The display's size and rate are the mode the picture is
+ * shown in (3840x2160 at 59.94 Hz on the base PS5), asked of the WebGPU layer. The picture itself is Vulkan on VideoOut,
  * owned by the option A layer. There is no mouse, keyboard, OpenGL or SDL 2D renderer: those calls give SDL's
  * documented "not supported" answers, which WiiCompiled and aurora already handle on desktops without them.
  */
@@ -17,15 +18,39 @@
 #include <mutex>
 #include <string>
 
+// ps5/webgpu/include/ps5_webgpu.h. Weak: absent where the shim is built without the layer.
+extern "C" __attribute__((weak)) bool ps5wgpu_display_mode(uint32_t *width, uint32_t *height, uint32_t *refresh_millihertz);
+
 using namespace mkw::sdl;
 
 namespace
 {
 constexpr SDL_DisplayID display_id = 1;
-constexpr int display_w = 1920, display_h = 1080;
 
-// Not yet measured: VideoOut's real refresh rate comes from Spike 2 part A's frame times (60 or 59.94 Hz).
-const SDL_DisplayMode g_mode = {display_id, SDL_PIXELFORMAT_XRGB8888, display_w, display_h, 1.0f, 60.0f, 60, 1, nullptr};
+// The display's mode, asked once. aurora makes its window before any WebGPU instance, hence the layer's own question.
+// Without the layer (the shim's check on the build machine) or a display: 1080p at 59.94 Hz.
+const SDL_DisplayMode &display_mode()
+{
+    static const SDL_DisplayMode mode = [] {
+        uint32_t w = 0, h = 0, millihertz = 0;
+        if (ps5wgpu_display_mode == nullptr || !ps5wgpu_display_mode(&w, &h, &millihertz) || w == 0 || h == 0 || millihertz == 0)
+            w = 1920, h = 1080, millihertz = 59940;
+        // Vulkan rounds to a thousandth of a hertz; the TV rates are 60000/1001 and 120000/1001.
+        int numerator = static_cast<int>(millihertz), denominator = 1000;
+        if (millihertz == 59940 || millihertz == 119880)
+            numerator = millihertz == 59940 ? 60000 : 120000, denominator = 1001;
+        const float rate = static_cast<float>(numerator) / static_cast<float>(denominator);
+        return SDL_DisplayMode{display_id, SDL_PIXELFORMAT_XRGB8888, static_cast<int>(w), static_cast<int>(h), 1.0f, rate,
+                               numerator, denominator, nullptr};
+    }();
+    return mode;
+}
+
+// How much larger than on a 1080p screen text and menus are drawn: 2 at 4K, so they look the same size on a TV.
+float display_scale()
+{
+    return static_cast<float>(display_mode().h) / 1080.0f;
+}
 
 bool valid_display(SDL_DisplayID id)
 {
@@ -92,12 +117,12 @@ extern "C" SDL_DisplayID SDL_GetPrimaryDisplay(void)
 
 extern "C" const SDL_DisplayMode *SDL_GetDesktopDisplayMode(SDL_DisplayID id)
 {
-    return valid_display(id) ? &g_mode : nullptr;
+    return valid_display(id) ? &display_mode() : nullptr;
 }
 
 extern "C" const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID id)
 {
-    return valid_display(id) ? &g_mode : nullptr;
+    return valid_display(id) ? &display_mode() : nullptr;
 }
 
 extern "C" bool SDL_GetClosestFullscreenDisplayMode(SDL_DisplayID id, int w, int h, float refresh_rate,
@@ -108,7 +133,7 @@ extern "C" bool SDL_GetClosestFullscreenDisplayMode(SDL_DisplayID id, int w, int
         return invalid_param("closest");
     if (!valid_display(id))
         return false;
-    *closest = g_mode; // the only mode there is
+    *closest = display_mode(); // the only mode there is
     return true;
 }
 
@@ -118,7 +143,7 @@ extern "C" bool SDL_GetDisplayBounds(SDL_DisplayID id, SDL_Rect *rect)
         return invalid_param("rect");
     if (!valid_display(id))
         return false;
-    *rect = {0, 0, display_w, display_h};
+    *rect = {0, 0, display_mode().w, display_mode().h};
     return true;
 }
 
@@ -129,7 +154,7 @@ extern "C" bool SDL_GetDisplayUsableBounds(SDL_DisplayID id, SDL_Rect *rect)
 
 extern "C" float SDL_GetDisplayContentScale(SDL_DisplayID id)
 {
-    return valid_display(id) ? 1.0f : 0.0f;
+    return valid_display(id) ? display_scale() : 0.0f;
 }
 
 extern "C" SDL_DisplayOrientation SDL_GetNaturalDisplayOrientation(SDL_DisplayID id)
@@ -239,7 +264,7 @@ extern "C" SDL_DisplayID SDL_GetDisplayForWindow(SDL_Window *window)
 
 extern "C" float SDL_GetWindowDisplayScale(SDL_Window *window)
 {
-    return valid_window(window) ? 1.0f : 0.0f;
+    return valid_window(window) ? display_scale() : 0.0f;
 }
 
 extern "C" bool SDL_GetWindowSize(SDL_Window *window, int *w, int *h)
@@ -247,9 +272,9 @@ extern "C" bool SDL_GetWindowSize(SDL_Window *window, int *w, int *h)
     if (!valid_window(window))
         return false;
     if (w != nullptr)
-        *w = display_w;
+        *w = display_mode().w;
     if (h != nullptr)
-        *h = display_h;
+        *h = display_mode().h;
     return true;
 }
 

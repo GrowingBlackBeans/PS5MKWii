@@ -10,6 +10,40 @@
 
 using namespace ps5wgpu;
 
+// ---- the end of the program ----
+std::atomic<bool> ps5wgpu::exiting{false};
+
+namespace
+{
+std::mutex g_live_lock;
+std::vector<WGPUDeviceImpl *> &live_devices()
+{
+    static auto *devices = new std::vector<WGPUDeviceImpl *>; // never destroyed: used while the program ends
+    return *devices;
+}
+
+// exit() runs this before the destructors of anything that existed when the first device was made: the statics and the
+// Vulkan driver's. Devices still alive finish their work; the system takes back the rest.
+void on_exit()
+{
+    std::lock_guard guard(g_live_lock);
+    for (WGPUDeviceImpl *d : live_devices())
+    {
+        std::lock_guard device_guard(d->lock);
+        d->vk.vkDeviceWaitIdle(d->device);
+    }
+    exiting.store(true, std::memory_order_release);
+}
+
+void keep_until_exit(WGPUDeviceImpl *device)
+{
+    static const int registered = std::atexit(on_exit);
+    (void)registered;
+    std::lock_guard guard(g_live_lock);
+    live_devices().push_back(device);
+}
+} // namespace
+
 // ---- the timeline ----
 uint64_t WGPUDeviceImpl::completed()
 {
@@ -346,12 +380,17 @@ WGPUDeviceImpl *create_device(WGPUAdapterImpl *adapter, const WGPUDeviceDescript
         std::lock_guard guard(adapter->instance->events_lock);
         adapter->instance->devices.push_back(d);
     }
+    keep_until_exit(d);
     return d;
 }
 } // namespace
 
 WGPUDeviceImpl::~WGPUDeviceImpl()
 {
+    {
+        std::lock_guard guard(g_live_lock);
+        std::erase(live_devices(), this);
+    }
     WGPUInstanceImpl *instance = adapter ? adapter->instance.get() : nullptr;
     std::vector<std::function<void(bool)>> cancelled;
     if (instance != nullptr)

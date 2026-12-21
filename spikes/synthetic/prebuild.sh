@@ -30,6 +30,16 @@ rm -f "$work/obj/libps5mkwii_webgpu.a"
 llvm-ar-18 rcs "$work/obj/libps5mkwii_webgpu.a" "${webgpu_objects[@]}"
 objects+=(--whole-archive "$work/obj/libps5mkwii_webgpu.a" --no-whole-archive)
 
+# Frames on the screen, since the synthetic game draws none (frames/frame_loop.cpp), run where the product shuts aurora
+# down. In an archive, so that __wrap_aurora_shutdown stays internal, as the platform fixes below.
+aurora_dir=$(sed -n 's/^MKW_AURORA_DIR:[A-Z]*=//p' "$cfg/CMakeCache.txt")
+cc -std=c++20 -O2 -Wall -Wextra -fexceptions -frtti -ffunction-sections -fdata-sections -DAURORA -DTARGET_PC=1 \
+    -I "$aurora_dir/include" -c "/src/$dir/frames/frame_loop.cpp" -o "$work/obj/synthetic_frame_loop.o"
+rm -f "$work/obj/libps5mkwii_frames.a"
+llvm-ar-18 rcs "$work/obj/libps5mkwii_frames.a" "$work/obj/synthetic_frame_loop.o"
+objects+=(--whole-archive "$work/obj/libps5mkwii_frames.a" --no-whole-archive)
+LINK_EXTRA="${LINK_EXTRA:-} --wrap=aurora_shutdown"
+
 # RADV's archive carries its own zlib (1.3.1), and the product links zlib-ng built with zlib's names: 78 symbols defined
 # twice (16 Dec 2026). Each keeps its own: the app links a copy of RADV's archive with every name it shares with the product's
 # archives renamed (radv_<name>), in RADV's definitions and in RADV's calls alike. build_full.sh links $archive.

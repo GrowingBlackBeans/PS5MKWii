@@ -150,7 +150,9 @@ extern "C" WGPUWaitStatus wgpuInstanceWaitAny(WGPUInstance instance, size_t futu
     std::vector<uint64_t> ids;
     for (size_t i = 0; i < futureCount; ++i)
         ids.push_back(futures[i].future.id);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeoutNS);
+    // "Wait for ever" (UINT64_MAX) must not wrap round into the past: anything beyond a century is a century.
+    constexpr uint64_t century = 100ull * 365 * 24 * 3600 * 1'000'000'000;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(std::min(timeoutNS, century));
     for (;;)
     {
         instance->fire_due(true, &ids);

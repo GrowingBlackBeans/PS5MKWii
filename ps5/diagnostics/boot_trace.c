@@ -207,8 +207,13 @@ static void scan_empty_imports(void)
     finish(&l);
 }
 
+static void exit_past_destructors(void);
+
 static void trace_start(void)
 {
+    /* First of all, so that it runs after every exit handler registered from here on: the startup code has registered
+     * only the loader's teardown and _fini before this. */
+    (void)atexit(exit_past_destructors);
     mkdir(kFolder, 0777);
     const int f = open(kTrace, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (f >= 0)
@@ -299,7 +304,8 @@ __attribute__((used, section(".preinit_array"))) static Initializer boot_trace_e
 
 /* The steps of the exit, marked (21 Dec, run 04: a crash after main returned). Exit handlers run last-registered first:
  * the one registered after main returns runs first; the one registered before main runs after the runtime's own
- * handler (which main registers) and before the destructors of the statics built during start-up, then _fini. */
+ * handler (which main registers) and before the destructors of the statics built during start-up; the one registered before
+ * any routine ran comes after those destructors, then _fini, whose last routine is ps5/product/clean_exit.c. */
 static void say(const char *text)
 {
     struct line l = {.used = 0};
@@ -307,6 +313,7 @@ static void say(const char *text)
     finish(&l);
 }
 static void exit_started(void) { say("EXIT STARTED (the runtime's exit handler next)"); }
+static void exit_past_destructors(void) { say("EXIT: every static destructor done; _fini next"); }
 static void exit_past_runtime_handler(void) { say("EXIT: runtime's handler done; destructors of start-up statics next"); }
 
 int __wrap_main(int argc, char **argv, char **envp)

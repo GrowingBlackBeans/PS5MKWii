@@ -13,3 +13,13 @@
 #define PS5WGPU_STYPE_SURFACE_SOURCE_DISPLAY ((WGPUSType)0x50530001)
 // No screen at all (VK_EXT_headless_surface): presentation tested on the build machine.
 #define PS5WGPU_STYPE_SURFACE_SOURCE_HEADLESS ((WGPUSType)0x50530002)
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+// The mode a display surface shows its frames in: its largest, and the fastest of those. Asked of Vulkan with a short-lived
+// instance, so it answers before aurora has made one (the SDL shim's window size). False when there is no display.
+bool ps5wgpu_display_mode(uint32_t *width, uint32_t *height, uint32_t *refresh_millihertz);
+#ifdef __cplusplus
+}
+#endif

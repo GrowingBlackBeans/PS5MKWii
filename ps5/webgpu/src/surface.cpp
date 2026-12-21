@@ -15,6 +15,10 @@
 #include <algorithm>
 #include <cstdlib>
 
+#if defined(__PROSPERO__)
+extern "C" int sceSystemServiceHideSplashScreen(void);
+#endif
+
 using namespace ps5wgpu;
 
 namespace
@@ -63,7 +67,71 @@ template <typename T> T *copy_out(const std::vector<T> &v)
     std::copy(v.begin(), v.end(), p);
     return p;
 }
+std::vector<VkPhysicalDevice> physical_devices(WGPUInstance instance)
+{
+    uint32_t count = 0;
+    instance->vk.vkEnumeratePhysicalDevices(instance->instance, &count, nullptr);
+    std::vector<VkPhysicalDevice> gpus(count);
+    instance->vk.vkEnumeratePhysicalDevices(instance->instance, &count, gpus.data());
+    return gpus;
+}
+
+// The display's largest mode, the fastest of those (Spike 2 found one: 4K at 59.94 Hz). False if this GPU has no display.
+bool best_display_mode(const Vk &vk, VkPhysicalDevice gpu, VkDisplayModePropertiesKHR &best)
+{
+    if (vk.vkGetPhysicalDeviceDisplayPropertiesKHR == nullptr || vk.vkGetDisplayModePropertiesKHR == nullptr)
+        return false;
+    uint32_t displays = 1;
+    VkDisplayPropertiesKHR display{};
+    if (vk.vkGetPhysicalDeviceDisplayPropertiesKHR(gpu, &displays, &display) < VK_SUCCESS || displays == 0)
+        return false;
+    uint32_t modes = 0;
+    vk.vkGetDisplayModePropertiesKHR(gpu, display.display, &modes, nullptr);
+    std::vector<VkDisplayModePropertiesKHR> list(modes);
+    vk.vkGetDisplayModePropertiesKHR(gpu, display.display, &modes, list.data());
+    if (modes == 0)
+        return false;
+    const auto area = [](const VkDisplayModePropertiesKHR &m) {
+        return uint64_t{m.parameters.visibleRegion.width} * m.parameters.visibleRegion.height;
+    };
+    best = *std::max_element(list.begin(), list.end(), [&](const auto &a, const auto &b) {
+        return area(a) != area(b) ? area(a) < area(b) : a.parameters.refreshRate < b.parameters.refreshRate;
+    });
+    return true;
+}
+
+// The system's splash screen covers the app until the app hides it (Spike 2, 16 Dec 2026), so it is hidden once, when the
+// first frame has been handed to the display.
+void hide_splash_screen()
+{
+#if defined(__PROSPERO__)
+    static bool hidden = false; // presents are serialised by the device's lock
+    if (!hidden)
+        hidden = sceSystemServiceHideSplashScreen() == 0;
+#endif
+}
 } // namespace
+
+extern "C" bool ps5wgpu_display_mode(uint32_t *width, uint32_t *height, uint32_t *refresh_millihertz)
+{
+    const WGPUInstance instance = wgpuCreateInstance(nullptr);
+    if (instance == nullptr)
+        return false;
+    bool found = false;
+    for (VkPhysicalDevice gpu : physical_devices(instance))
+    {
+        VkDisplayModePropertiesKHR best{};
+        if (!best_display_mode(instance->vk, gpu, best))
+            continue;
+        *width = best.parameters.visibleRegion.width;
+        *height = best.parameters.visibleRegion.height;
+        *refresh_millihertz = best.parameters.refreshRate;
+        found = true;
+        break;
+    }
+    wgpuInstanceRelease(instance);
+    return found;
+}
 
 // ---- the surface ----
 extern "C" WGPUSurface wgpuInstanceCreateSurface(WGPUInstance instance, WGPUSurfaceDescriptor const *descriptor)
@@ -83,29 +151,11 @@ extern "C" WGPUSurface wgpuInstanceCreateSurface(WGPUInstance instance, WGPUSurf
     }
     else if (source == PS5WGPU_STYPE_SURFACE_SOURCE_DISPLAY && vk.vkCreateDisplayPlaneSurfaceKHR != nullptr)
     {
-        // The first GPU with a display; its largest mode, the fastest of those (Spike 2 found one: 4K at 59.94 Hz).
-        uint32_t count = 0;
-        vk.vkEnumeratePhysicalDevices(instance->instance, &count, nullptr);
-        std::vector<VkPhysicalDevice> gpus(count);
-        vk.vkEnumeratePhysicalDevices(instance->instance, &count, gpus.data());
-        for (VkPhysicalDevice gpu : gpus)
+        for (VkPhysicalDevice gpu : physical_devices(instance)) // the first GPU with a display
         {
-            uint32_t displays = 1;
-            VkDisplayPropertiesKHR display{};
-            if (vk.vkGetPhysicalDeviceDisplayPropertiesKHR(gpu, &displays, &display) < VK_SUCCESS || displays == 0)
+            VkDisplayModePropertiesKHR best{};
+            if (!best_display_mode(vk, gpu, best))
                 continue;
-            uint32_t modes = 0;
-            vk.vkGetDisplayModePropertiesKHR(gpu, display.display, &modes, nullptr);
-            std::vector<VkDisplayModePropertiesKHR> list(modes);
-            vk.vkGetDisplayModePropertiesKHR(gpu, display.display, &modes, list.data());
-            if (modes == 0)
-                continue;
-            const auto area = [](const VkDisplayModePropertiesKHR &m) {
-                return uint64_t{m.parameters.visibleRegion.width} * m.parameters.visibleRegion.height;
-            };
-            const VkDisplayModePropertiesKHR best = *std::max_element(list.begin(), list.end(), [&](const auto &a, const auto &b) {
-                return area(a) != area(b) ? area(a) < area(b) : a.parameters.refreshRate < b.parameters.refreshRate;
-            });
             VkDisplaySurfaceCreateInfoKHR ci{VK_STRUCTURE_TYPE_DISPLAY_SURFACE_CREATE_INFO_KHR};
             ci.displayMode = best.displayMode;
             ci.transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -415,6 +465,8 @@ extern "C" WGPUStatus wgpuSurfacePresent(WGPUSurface surface)
             surface->last = WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal;
         else if (r != VK_SUCCESS)
             surface->last = WGPUSurfaceGetCurrentTextureStatus_Lost;
+        if (r >= VK_SUCCESS && surface->display_extent.width != 0)
+            hide_splash_screen();
     }
     device->adapter->instance->fire_due(false);
     return WGPUStatus_Success;

@@ -18,8 +18,8 @@ SDL_CreateRendererWithProperties	sdl_video.cpp	no PS5 equivalent	SDL's documente
 SDL_CreateSurfaceFrom	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_CreateSystemCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_CreateTexture	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_CreateWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_CreateWindowWithProperties	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_CreateWindow	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_CreateWindowWithProperties	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_Delay	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_DestroyAudioStream	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
 SDL_DestroyCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
@@ -29,9 +29,9 @@ SDL_DestroyProperties	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_DestroyRenderer	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_DestroySurface	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_DestroyTexture	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_DestroyWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_DisableScreenSaver	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_EnableScreenSaver	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_DestroyWindow	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_DisableScreenSaver	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_EnableScreenSaver	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_FlushIO	sdl_io.cpp	same as SDL	checked against real SDL
 SDL_GL_CreateContext	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_GL_DestroyContext	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
@@ -46,16 +46,16 @@ SDL_GetAudioStreamQueued	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with 
 SDL_GetBasePath	sdl_io.cpp	same as SDL	checked against real SDL
 SDL_GetBooleanProperty	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_GetClipboardText	sdl_core.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_GetClosestFullscreenDisplayMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetCurrentDisplayMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetCurrentDisplayOrientation	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetCurrentVideoDriver	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetDesktopDisplayMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetDisplayBounds	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetDisplayContentScale	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetDisplayForWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetDisplayUsableBounds	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetDisplays	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetClosestFullscreenDisplayMode	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetCurrentDisplayMode	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetCurrentDisplayOrientation	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetCurrentVideoDriver	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetDesktopDisplayMode	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetDisplayBounds	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetDisplayContentScale	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetDisplayForWindow	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetDisplayUsableBounds	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetDisplays	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_GetError	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_GetGamepadAxis	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
 SDL_GetGamepadButton	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
@@ -96,14 +96,14 @@ SDL_GetKeyboardState	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for
 SDL_GetModState	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_GetMouseFocus	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_GetMouseState	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_GetNaturalDisplayOrientation	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetNaturalDisplayOrientation	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_GetNumJoystickAxes	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
 SDL_GetPerformanceCounter	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_GetPerformanceFrequency	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_GetPixelFormatForMasks	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_GetPlatform	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_GetPrefPath	sdl_io.cpp	PS5 design	<writable root>/ps5mkwii/<org>/<app>/ (port_config.json); SDL's form otherwise, checked
-SDL_GetPrimaryDisplay	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetPrimaryDisplay	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_GetRenderClipRect	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_GetRenderOutputSize	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_GetRenderScale	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
@@ -113,17 +113,17 @@ SDL_GetSensorData	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad co
 SDL_GetSensorTypeForID	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
 SDL_GetSensors	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
 SDL_GetTicksNS	sdl_core.cpp	same as SDL	checked against real SDL
-SDL_GetWindowDisplayScale	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetWindowFlags	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowDisplayScale	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetWindowFlags	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_GetWindowFromEvent	sdl_events.cpp	same as SDL	checked against real SDL
-SDL_GetWindowFromID	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetWindowFullscreenMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetWindowID	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetWindowPosition	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetWindowProperties	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowFromID	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetWindowFullscreenMode	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetWindowID	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetWindowPosition	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetWindowProperties	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_GetWindowRelativeMouseMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_GetWindowSize	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_GetWindowSizeInPixels	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_GetWindowSize	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_GetWindowSizeInPixels	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_HideCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_IOFromFile	sdl_io.cpp	same as SDL	checked against real SDL
 SDL_Init	sdl_core.cpp	same as SDL	checked against real SDL
@@ -141,7 +141,7 @@ SDL_PushEvent	sdl_events.cpp	same as SDL	checked against real SDL
 SDL_PutAudioStreamData	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
 SDL_Quit	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_QuitSubSystem	sdl_core.cpp	same as SDL	checked against real SDL
-SDL_RaiseWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_RaiseWindow	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_ReadIO	sdl_io.cpp	same as SDL	checked against real SDL
 SDL_ReadU16LE	sdl_io.cpp	same as SDL	checked against real SDL
 SDL_ReadU32LE	sdl_io.cpp	same as SDL	checked against real SDL
@@ -155,7 +155,7 @@ SDL_RenderClipEnabled	sdl_video.cpp	no PS5 equivalent	SDL's documented answer fo
 SDL_RenderGeometryRaw	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_RenderPresent	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_RenderViewportSet	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_RestoreWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_RestoreWindow	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_ResumeAudioStreamDevice	sdl_input.cpp	not yet	sceAudioOut; answers as SDL with no audio device
 SDL_RumbleGamepad	sdl_input.cpp	not yet	libScePad; answers as SDL with no pad connected
 SDL_SeekIO	sdl_io.cpp	same as SDL	checked against real SDL
@@ -179,18 +179,18 @@ SDL_SetStringProperty	sdl_core.cpp	same as SDL	checked against real SDL
 SDL_SetTextInputArea	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_SetTextureBlendMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_SetTextureScaleMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_SetWindowFullscreen	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_SetWindowFullscreenMode	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_SetWindowIcon	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_SetWindowMinimumSize	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_SetWindowOpacity	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_SetWindowParent	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_SetWindowPosition	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowFullscreen	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_SetWindowFullscreenMode	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_SetWindowIcon	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_SetWindowMinimumSize	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_SetWindowOpacity	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_SetWindowParent	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_SetWindowPosition	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_SetWindowRelativeMouseMode	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_SetWindowSize	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
-SDL_SetWindowTitle	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_SetWindowSize	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
+SDL_SetWindowTitle	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_ShowCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
-SDL_ShowWindow	sdl_video.cpp	PS5 design	one 1920x1080 display; every window is that full screen
+SDL_ShowWindow	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_StartTextInput	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_StopTextInput	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_StringToGUID	sdl_core.cpp	same as SDL	checked against real SDL

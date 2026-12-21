@@ -33,11 +33,17 @@ flags=(-std=c++20 -O1 -g -Wall -Wextra -Werror -Wno-missing-field-initializers "
        "${tint_flags[@]}")
 link=(-Wl,--start-group "${tint_libs[@]}" -Wl,--end-group -lvulkan -lpthread)
 # Objects once, for both binaries below (Tint's headers make each compile slow).
+# Four at a time; the first failure stops the check.
+four_at_a_time() { while (($(jobs -rp | wc -l) >= 4)); do wait -n || exit 1; done; }
+all_done() { while (($(jobs -p | wc -l))); do wait -n || exit 1; done; }
 objs=()
 for src in "${sources[@]}"; do
-    o=$out/host-$(basename "$src").o
-    clang++ "${flags[@]}" -c "$src" -o "$o"; objs+=("$o")
+    o=$out/host-$(basename "$src").o; objs+=("$o")
+    rm -f "$o"; four_at_a_time
+    clang++ "${flags[@]}" -c "$src" -o "$o" &
 done
+all_done
+for o in "${objs[@]}"; do [[ -f $o ]] || exit 1; done
 clang++ "${flags[@]}" /src/tools/webgpu-layer-check/main.cpp "${objs[@]}" "${link[@]}" -o "$out/check"
 # aurora's own GX shaders (scripts/aurora_shaders.sh: generated from GX setups written in the tool, not from a game).
 export PS5WGPU_WGSL_DIR=/src/build/shaders/gx
@@ -77,10 +83,13 @@ echo "validation layer loaded, synchronization validation on: no messages (a bui
 # For the PS5: the full-route compiler, RADV's Vulkan headers.
 pv=/cache/deps/PS5_Vulkan
 for src in "${sources[@]}"; do
+    rm -f "$out/ps5-$(basename "$src").o"; four_at_a_time
     PS5_PAYLOAD_SDK=$pv/.deps/native/ps5-payload-sdk sh "$pv/tooling/prospero-clang18" -std=c++20 -O2 -Wall -Wextra \
         -Werror -Wno-missing-field-initializers -fexceptions -frtti "${webgpu_flags[@]}" -I /src/ps5/webgpu/src -I /src/ps5/webgpu/include "${tint_flags[@]}" \
-        -I "$pv/.deps/native/radv-release/include" -c "$src" -o "$out/ps5-$(basename "$src").o"
+        -I "$pv/.deps/native/radv-release/include" -c "$src" -o "$out/ps5-$(basename "$src").o" &
 done
+all_done
+for src in "${sources[@]}"; do [[ -f $out/ps5-$(basename "$src").o ]] || exit 1; done
 echo "WebGPU layer: compiles for the PS5 (${#sources[@]} files)"
 
 # Progress against aurora's calls (build/webgpu/calls.tsv, from scripts/aurora_webgpu_calls.sh): which the layer defines.
