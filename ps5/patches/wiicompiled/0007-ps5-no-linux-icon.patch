@@ -1,0 +1,13 @@
+--- a/runtime/resources/linux_icon.cpp.in
++++ b/runtime/resources/linux_icon.cpp.in
+@@ -1,6 +1,10 @@
+ #include "runtime_product.h"
+ 
++// PS5MKWii: the PS5 is presented to CMake as Linux (ps5/cmake/ps5-as-linux.cmake), but is not Linux to the compiler,
++// where runtime_product.h declares this. The PS5 app's icon is its sce_sys/icon0.png.
++#if defined(__linux__)
+ std::span<const unsigned char> RuntimeProduct::IconPng() noexcept {
+     static constexpr unsigned char icon[] = {@icon_bytes@};
+     return icon;
+ }
++#endif

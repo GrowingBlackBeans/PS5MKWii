@@ -28,7 +28,7 @@ for s in /src/ps5/webgpu/src/*.cpp /src/tools/frame-loop-check/present_probe.cpp
     stale "$s" "$out/$(basename "$s").o" || continue
     "${cxx[@]}" "${webgpu[@]}" "${tint[@]}" -c "$s" -o "$out/$(basename "$s").o" &
 done
-for s in /src/ps5/sdl/*.cpp; do
+for s in /src/ps5/sdl/*.cpp /src/tools/frame-loop-check/linux_icon.cpp; do
     "${cxx[@]}" -I "$native/_deps/sdl-src/include" -c "$s" -o "$out/$(basename "$s").o" &
 done
 "${cxx[@]}" -DAURORA -DTARGET_PC=1 "${webgpu[@]}" -c /src/spikes/synthetic/frames/frame_loop.cpp -o "$out/frame_loop.o" &

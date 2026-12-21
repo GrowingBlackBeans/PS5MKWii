@@ -726,6 +726,13 @@ extern "C" void SDL_DestroyProcess(SDL_Process *process)
     (void)process;
 }
 
+// WiiCompiled's popup for a broken Config.toml, for desktops without a terminal. It logs the same text first.
+extern "C" bool SDL_ShowSimpleMessageBox(SDL_MessageBoxFlags flags, const char *title, const char *message, SDL_Window *window)
+{
+    (void)flags, (void)title, (void)message, (void)window;
+    return unsupported();
+}
+
 extern "C" bool SDL_OpenURL(const char *url)
 {
     (void)url;

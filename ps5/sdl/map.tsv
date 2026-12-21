@@ -190,6 +190,7 @@ SDL_SetWindowRelativeMouseMode	sdl_video.cpp	no PS5 equivalent	SDL's documented 
 SDL_SetWindowSize	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_SetWindowTitle	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_ShowCursor	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
+SDL_ShowSimpleMessageBox	sdl_core.cpp	no PS5 equivalent	no popup; WiiCompiled logs the same text first
 SDL_ShowWindow	sdl_video.cpp	PS5 design	one display, in the mode the picture is shown in (4K at 59.94 Hz); every window is that full screen
 SDL_StartTextInput	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it
 SDL_StopTextInput	sdl_video.cpp	no PS5 equivalent	SDL's documented answer for a machine without it

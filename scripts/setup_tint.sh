@@ -4,7 +4,7 @@
 #   scripts/dock.sh scripts/setup_tint.sh host      the `tint` command-line compiler, for this machine
 #   scripts/dock.sh scripts/setup_tint.sh ps5       Tint's libraries for the PS5 (cross build, full route compiler)
 #
-# Pin: encounter/dawn release v20260807.225922 (WiiCompiled e91045b's Launcher/Prepare-Dependencies.ps1) says
+# Pin: encounter/dawn release v20260807.225922 (WiiCompiled 4773071's Launcher/Prepare-Dependencies.ps1) says
 # "Built from latest main at 1155e0ed531126f33a1279afa029349651ca1c93"; that commit is in google/dawn too.
 # Dawn's own script fetches its pinned third-party sources (abseil, SPIRV-Headers, SPIRV-Tools, ...).
 set -euo pipefail

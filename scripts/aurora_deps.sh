@@ -1,5 +1,5 @@
 # Sourced by the aurora scripts (inside the container). Fetches aurora's third-party sources at the versions and
-# SHA-256 hashes WiiCompiled e91045b pins in Launcher/Prepare-Dependencies.ps1, into $deps/<name>/.
+# SHA-256 hashes WiiCompiled 4773071 pins in Launcher/Prepare-Dependencies.ps1, into $deps/<name>/.
 deps=/cache/deps/aurora-host
 mkdir -p "$deps"
 
