@@ -33,7 +33,7 @@ clang++ "${flags[@]}" /src/tools/sdl-shim-check/main.cpp "${shim_sources[@]}" /s
 
 run() { # binary -> output, in a fresh scratch folder, with no SDL settings from the environment
     local d; d=$(mktemp -d)
-    env -i HOME="$d" PATH=/usr/bin:/bin PS5MKWII_TEST_PREENV=pre "$1" "$d" > "$2" 2>&1 || { echo "$1 failed:" >&2; cat "$2" >&2; exit 1; }
+    env -i HOME="$d" PATH=/usr/bin:/bin PS5MKWII_TEST_PREENV=pre "$1" "$d" > "$2" 2> "$2.log" || { echo "$1 failed:" >&2; cat "$2" "$2.log" >&2; exit 1; } # the shim logs its pads and sound
     rm -rf "$d"
 }
 run "$out/check-real" "$out/real.txt"
