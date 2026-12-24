@@ -6,8 +6,10 @@
 #   PS5MKWII_GAME_DIR=<extracted disc> scripts/dock.sh scripts/game_rehearsal.sh [seconds] [game options, e.g. --race-cpu]
 # Its pad and sound port are a stand-in's (tools/fake-sce): REHEARSAL_PAD="14:cross,14.3:,20:cross" presses buttons by the
 # second (set it inside dock.sh's quotes), and the sound goes to sound.pcm (48 kHz stereo, 16-bit).
+# REHEARSAL_PADS=<file> instead drives up to four players' pads while it runs (FAKE_SCE_PADS in tools/fake-sce/fake_sce.cpp).
 # On the PS5's own driver, with its checks on but nothing drawn (scripts/setup_radv_host.sh): put these before it, inside the quotes:
 #   VK_DRIVER_FILES=/cache/build/radv-host/src/amd/vulkan/radeon_devenv_icd.aarch64.json NIR_DEBUG=novalidate MKW_CAPTURE_4K=1
+# Each picture's line in the log also says which of the game's screens is up and how many players are here.
 # The log, the sound and the pictures stay in the cache volume (/cache/build/game-rehearsal): they are the game's, never the repo's.
 set -euo pipefail
 [[ -f /.dockerenv ]] || { echo "run inside the container: scripts/dock.sh scripts/game_rehearsal.sh" >&2; exit 2; }
@@ -21,7 +23,8 @@ stale=$(find /src/tools/fake-sce /src/ps5/webgpu /src/ps5/sdl /src/ps5/tint_comp
 mkdir -p "$out"
 if [[ ! -x $out/product || $native/WiiCompiled -nt $out/product || $layer/BackendBinding.o -nt $out/product || /src/tools/game-rehearsal/capture.cpp -nt $out/capture.o ]]; then
     clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-missing-field-initializers -I "$native/_deps/dawn_prebuilt-src/include" \
-        -I /src/ps5/webgpu/src -I /src/ps5/webgpu/include -I "$aurora/include" -c /src/tools/game-rehearsal/capture.cpp -o "$out/capture.o"
+        -I /src/ps5/webgpu/src -I /src/ps5/webgpu/include -I "$aurora/include" \
+        -I "$aurora/../runtime/include" -I "$aurora/../runtime/src" -c /src/tools/game-rehearsal/capture.cpp -o "$out/capture.o"
     python3 -I - "$native" "$layer" "$out" <<'PY'
 import glob, os, shlex, subprocess, sys
 native, layer, out = sys.argv[1:]
@@ -47,7 +50,7 @@ rm -rf "$out/frames" "$out/data"; mkdir -p "$out/frames" "$out/data/WiiCompiled"
 sed 's#^dvd_root = .*#dvd_root = "/game"#' /src/apps/mkwii/Config.toml > "$out/data/WiiCompiled/Config.toml"
 status=0
 (cd "$native" && MKW_CAPTURE_DIR=$out/frames MKW_CAPTURE_EVERY=${REHEARSAL_EVERY:-60} XDG_DATA_HOME=$out/data \
-    FAKE_SCE_PAD=${REHEARSAL_PAD:-} FAKE_SCE_AUDIO=$out/sound.pcm \
+    FAKE_SCE_PADS=${REHEARSAL_PADS:-} FAKE_SCE_PAD=${REHEARSAL_PAD:-} FAKE_SCE_AUDIO=$out/sound.pcm \
     timeout -s KILL "$seconds" "$out/product" "$@") > "$out/run.log" 2>&1 || status=$?
 if ((status == 137)); then echo "still running when stopped after $seconds s"; else echo "the game ended by itself with status $status"; fi
 echo "$(grep -c '^\[rehearsal\]' "$out/run.log" || true) pictures; last: $(grep '^\[rehearsal\]' "$out/run.log" | tail -1)"

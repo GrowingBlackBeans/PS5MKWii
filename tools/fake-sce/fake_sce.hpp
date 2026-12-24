@@ -17,6 +17,7 @@ struct Console
     std::map<int, mkw::sce::PadVibration> vibration;
     std::map<int, mkw::sce::PadColor> light;
     int open_pads = 0;
+    bool pads_refused = false;   // whether opening a pad fails
     bool audio = false;          // whether the sound port opens
     bool audio_breaks = false;   // whether it then fails
     int open_ports = 0;

@@ -51,6 +51,7 @@ struct Player
     int handle = -1;
     Pad *pad = nullptr; // while its pad is connected
     Uint64 silent_since = 0; // its pad stopped answering then; 0 while it answers
+    bool refused = false;    // opening its pad failed, and the log says so
 };
 
 std::recursive_mutex g_lock;
@@ -60,6 +61,7 @@ SDL_JoystickID g_next_id = 1;
 std::array<Player, sce::max_users> g_players;
 std::vector<std::unique_ptr<Pad>> g_pads; // connected ones, and removed ones still open
 std::vector<SDL_JoystickID> g_player_index;
+int g_signed_in = -1, g_list_result = 0; // as last written to the log
 
 // How long a pad may stop answering before it counts as disconnected: both first launches (runs 2026-12-24/01 and 02) lost
 // it just before a race loaded. Until then nothing is held down, and the game keeps its controller.
@@ -259,17 +261,20 @@ void detach(Player &player, Events &events)
     forget_if_unused(p);
 }
 
-void sign_in(Player &player, int user)
+void open_pad(Player &player)
 {
-    player.user = user;
+    const int user = player.user;
     player.handle = scePadOpen(user, sce::pad_port_standard, 0, nullptr);
     if (static_cast<uint32_t>(player.handle) == sce::error_pad_already_opened)
         player.handle = scePadGetHandle(user, sce::pad_port_standard, 0);
-    if (player.handle < 0)
+    if (player.handle < 0) // tried again at the next check: a player may join while the game runs
     {
-        std::fprintf(stderr, "[pad] a player's controller cannot be opened (0x%08x)\n", static_cast<unsigned>(player.handle));
-        return; // tried again only when the player signs in anew
+        if (!player.refused)
+            std::fprintf(stderr, "[pad] a player's controller cannot be opened (0x%08x)\n", static_cast<unsigned>(player.handle));
+        player.refused = true;
+        return;
     }
+    player.refused = false;
     scePadSetVibrationMode(player.handle, sce::pad_vibration_compatible);
 }
 
@@ -286,6 +291,9 @@ void check_players(Events &events)
     std::array<int, sce::max_users> users;
     users.fill(sce::no_user);
     const int result = sceUserServiceGetLoginUserIdList(users.data());
+    if (result != g_list_result)
+        std::fprintf(stderr, "[pad] list of signed-in players: result 0x%08x\n", static_cast<unsigned>(result));
+    g_list_result = result;
     if (result != 0)
     {
         users.fill(sce::no_user);
@@ -303,8 +311,19 @@ void check_players(Events &events)
             continue;
         const auto free = std::find_if(g_players.begin(), g_players.end(), [](const Player &p) { return p.user == sce::no_user; });
         if (free != g_players.end())
-            sign_in(*free, user);
+            free->user = user;
     }
+    int signed_in = 0;
+    for (Player &player : g_players)
+        if (player.user != sce::no_user)
+        {
+            ++signed_in;
+            if (player.handle < 0)
+                open_pad(player);
+        }
+    if (signed_in != g_signed_in) // how many, never who
+        std::fprintf(stderr, "[pad] players signed in: %d\n", signed_in);
+    g_signed_in = signed_in;
 }
 
 void pump()

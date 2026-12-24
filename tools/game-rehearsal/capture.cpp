@@ -8,7 +8,9 @@
  * --wrap=ps5wgpu_display_mode: a small display (1280x720), because software rendering is slow;
  *   MKW_CAPTURE_4K=1 asks for the console's 3840x2160.
  */
+#include "guest_abi/guest_region.h"
 #include "internal.hpp"
+#include "memory.h"
 
 #include <aurora/aurora.h>
 
@@ -38,6 +40,27 @@ extern "C" AuroraInfo __wrap_aurora_initialize(int argc, char *argv[], const Aur
 
 namespace
 {
+// Which of the game's screens is up ("section": 0x21 is a 2-player race) and how many players here are in the race, read from the
+// game's memory: the only sign of either on a driver that draws nothing. "-" until the game has made them.
+std::string where()
+{
+    try
+    {
+        const uint32_t manager = Memory::Read32(MKW_GADDR(809C1E38)), data = Memory::Read32(MKW_GADDR(809BD728));
+        const uint32_t section = manager != 0 ? Memory::Read32(manager) : 0;
+        if (section == 0 || data == 0)
+            return "-";
+        char text[64];
+        std::snprintf(text, sizeof(text), "section 0x%02x, local players %u", static_cast<unsigned>(Memory::Read32(section)),
+                      static_cast<unsigned>(Memory::Read8(data + 0x20 + 6)));
+        return text;
+    }
+    catch (...)
+    {
+        return "-";
+    }
+}
+
 void save(WGPUSurface surface, const std::string &path)
 {
     const uint32_t w = surface->config.width, h = surface->config.height, pitch = (w * 4 + 255) & ~255u;
@@ -98,8 +121,8 @@ extern "C" WGPUStatus __wrap_wgpuSurfacePresent(WGPUSurface surface)
     static const unsigned every = every_text ? unsigned(std::atoi(every_text)) : 60;
     if (++presents == 1 || (every && presents % every == 0))
     {
-        std::fprintf(stderr, "[rehearsal] frame %u at %.1f s\n", presents,
-                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        std::fprintf(stderr, "[rehearsal] frame %u at %.1f s, %s\n", presents,
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), where().c_str());
         if (dir)
             save(surface, std::string(dir) + "/frame-" + std::to_string(presents) + ".bmp");
     }

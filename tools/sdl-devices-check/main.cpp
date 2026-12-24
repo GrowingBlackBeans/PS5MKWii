@@ -124,7 +124,11 @@ static void pads()
     CHECK(SDL_GetGamepadSensorData(pad, SDL_SENSOR_GYRO, v, 3) && v[2] == 2, "turning");
 
     // a second player signs in, with a pad
+    { std::lock_guard hold(con.lock); con.pads_refused = true; }
     set_pad(bob, rest()); set_users(alice, bob); sleep_ms(1050);
+    CHECK(events().empty(), "a second player whose pad the console refuses still got a controller");
+    { std::lock_guard hold(con.lock); con.pads_refused = false; }
+    sleep_ms(1050); // the next look at who is signed in tries again
     seen = events();
     CHECK(count(seen, SDL_EVENT_GAMEPAD_ADDED) == 1, "second pad");
     ids = SDL_GetGamepads(&n);
