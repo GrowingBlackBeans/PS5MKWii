@@ -1,3 +1,5 @@
+diff --git a/runtime/include/host_file.h b/runtime/include/host_file.h
+index 4bb11c1..47f9ebe 100644
 --- a/runtime/include/host_file.h
 +++ b/runtime/include/host_file.h
 @@ -1,5 +1,6 @@
@@ -7,7 +9,7 @@
  #include <atomic>
  #include <cerrno>
  #include <chrono>
-@@ -82,8 +83,15 @@
+@@ -82,7 +83,14 @@ struct FileOperations {
          return MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
  #else
          if (replace) return ::rename(temporary.c_str(), target.c_str()) == 0;
@@ -18,12 +20,11 @@
 +        return error == 0;
 +#else
          return ::link(temporary.c_str(), target.c_str()) == 0;
- #endif
 +#endif
+ #endif
      }
  };
- 
-@@ -187,7 +195,9 @@
+@@ -187,7 +195,9 @@ inline bool WriteAtomically(const std::filesystem::path& path, std::string_view
      if (!Operations::Close(file) || !Operations::Publish(temporary.path, target, replace)) return false;
  
  #ifndef _WIN32
@@ -33,29 +34,35 @@
      temporary.path.clear();
      // Sync the directory after publishing the complete file.
      const int directory = ::open(target.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+diff --git a/runtime/include/nand_settings.h b/runtime/include/nand_settings.h
+index 3137b48..bff3a1d 100644
 --- a/runtime/include/nand_settings.h
 +++ b/runtime/include/nand_settings.h
 @@ -1,5 +1,6 @@
  #pragma once
  
 +#include "ps5_publish.h"  // PS5MKWii: publishing without link(2)
+ #include <algorithm>
  #include <array>
  #include <atomic>
- #include <chrono>
-@@ -218,7 +219,12 @@
+@@ -265,8 +266,13 @@ inline bool Ensure(const std::filesystem::path& root, std::string& error,
+     if (written) {
  #ifdef _WIN32
          published = MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
- #else
++#else
 +#if defined(MKW_NO_HARD_LINKS)
 +        // PS5MKWii: no link(2) on the PS5 (ps5_publish.h); the losing launcher still finds EEXIST.
 +        published = Ps5Publish::WithoutReplacing(temporary.c_str(), path.c_str()) == 0;
-+#else
+ #else
          published = ::link(temporary.c_str(), path.c_str()) == 0;
 +#endif
  #endif
      }
      std::filesystem::remove(temporary, ec);
---- a/runtime/include/ps5_publish.h
+diff --git a/runtime/include/ps5_publish.h b/runtime/include/ps5_publish.h
+new file mode 100644
+index 0000000..983c58e
+--- /dev/null
 +++ b/runtime/include/ps5_publish.h
 @@ -0,0 +1,49 @@
 +#pragma once
@@ -107,6 +114,8 @@
 +
 +} // namespace Ps5Publish
 +#endif
+diff --git a/runtime/src/hle/storage/nand_api.cpp b/runtime/src/hle/storage/nand_api.cpp
+index 59ffa48..52b7781 100644
 --- a/runtime/src/hle/storage/nand_api.cpp
 +++ b/runtime/src/hle/storage/nand_api.cpp
 @@ -3,6 +3,7 @@
@@ -117,7 +126,7 @@
  
  #include <atomic>
  #include <cerrno>
-@@ -70,6 +71,15 @@
+@@ -70,6 +71,15 @@ static bool RenameNoReplace(const std::filesystem::path& from,
      }
      error = std::error_code(errno, std::generic_category());
      return false;
@@ -133,7 +142,7 @@
  #else
      (void)from;
      (void)to;
-@@ -512,7 +522,13 @@
+@@ -512,7 +522,13 @@ extern "C" int32_t NANDMove_HLE(uint32_t srcPathPtr, uint32_t dstPathPtr) {
              // link(2) and CreateHardLink do not replace an existing destination,
              // unlike rename(2) on POSIX. Both paths are already on the target
              // filesystem, so the link is a no-replace publication operation.

@@ -22,7 +22,7 @@ Tested on a base PS5 with firmware 13.60, using the US disc (RMCE01).
 | 3 and 4 players | 🟡 works in the desktop test; not yet tried on a PS5 |
 | Sound | ✅ |
 | DualSense | ✅ buttons and sticks; 🟡 rumble and motion not yet confirmed |
-| Menus | 🟡 slow for a while after the film clips (down to about 26 fps); a newer WiiCompiled fixes the cause, and is next |
+| Menus | 🟡 the film clips slowed some screens to about 26 fps; fixed with WiiCompiled 0.9.14, not yet tried on a PS5 |
 | European (RMCP01) and Japanese (RMCJ01) discs | 🟡 supported by WiiCompiled; not yet tried here |
 | Online play, Retro Rewind | ❌ planned for later |
 

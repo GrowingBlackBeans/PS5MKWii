@@ -12,37 +12,25 @@ index bbd2ec7..dcdc1c8 100644
  };
  
 diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
-index 446f426..d75f3d1 100644
+index 5d2328c..98adaf2 100644
 --- a/runtime/src/hle/storage/dvd.cpp
 +++ b/runtime/src/hle/storage/dvd.cpp
-@@ -3,6 +3,7 @@
- #include "hle/dvd_contract.h"
+@@ -4,6 +4,7 @@
+ #include "hle/dvd_stream_cache.h"
  #include "hle/runtime_parse_helpers.h"
  #include "memory.h"
 +#include "perf_stats.h"
  
  // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
  // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
-@@ -920,7 +921,8 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
+@@ -128,6 +129,7 @@ static void CopyToGuestAsDma(uint32_t dest, const uint8_t* data, size_t size) {
  
-     std::vector<uint8_t> tempBuf;
-     DvdReadContract::HostReadFailure failure;
--    if (!DvdReadContract::ReadExact(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
-+    if (PerfStats::WaitScope timed{PerfStats::WaitSite::Disc};
-+        !DvdReadContract::ReadExact(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
-         return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
-                             DvdReadContract::Describe(failure));
-     }
-@@ -987,7 +989,8 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
-         } else {
-             std::vector<uint8_t> tempBuf;
-             DvdReadContract::HostReadFailure failure;
--            if (!DvdReadContract::ReadExact(readInfo.entry->hostPath,
-+            if (PerfStats::WaitScope timed{PerfStats::WaitSite::Disc};
-+                !DvdReadContract::ReadExact(readInfo.entry->hostPath,
-                                             readInfo.fileOffset,
-                                             readInfo.readLength,
-                                             tempBuf,
+ static bool ReadToGuest(const DVDFileEntry& entry, uint32_t offset, uint32_t length,
+                         uint32_t dest, DvdReadContract::HostReadFailure& failure) {
++    PerfStats::WaitScope timed{PerfStats::WaitSite::Disc};
+ #ifdef _WIN32
+     if (entry.discStream) {
+         static DvdReadContract::StreamCache cache;
 diff --git a/runtime/src/perf_stats.cpp b/runtime/src/perf_stats.cpp
 index be7e44a..5075c23 100644
 --- a/runtime/src/perf_stats.cpp

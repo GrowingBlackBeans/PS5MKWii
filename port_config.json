@@ -8,9 +8,9 @@
   "upstream": {
     "name": "wiicompiled",
     "repo": "https://github.com/patchzyy/wiicompiled",
-    "commit": "47730710368a3c78f5a0252cb119909a33e4723f",
+    "commit": "d65246d6292569ad8c3127fb856177a7503ece4b",
     "path": "third_party/wiicompiled",
-    "pinned_on": "2026-12-21"
+    "pinned_on": "2026-12-24"
   },
   "regions": {
     "RMCP01": "PAL, upstream's native target",
@@ -62,7 +62,7 @@
       "why": "the commit encounter/dawn v20260807.225922 (aurora's pinned Dawn) was built from",
       "built_by": "scripts/setup_tint.sh"
     },
-    "aurora_commit": "759809b811d2b221ca0a810bc1dcafbac0737d63"
+    "aurora_commit": "7bb50c160db12ebe2e3442356c924cc545a4d3c9"
   },
   "scope_v1": [
     "offline single player",

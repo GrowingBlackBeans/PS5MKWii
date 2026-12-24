@@ -15,7 +15,7 @@ The script then checks `build/webgpu/calls.tsv` against `ps5/webgpu/map.tsv`, an
 When the aurora pin moves, it shows at once what new WebGPU use the layer has to cover. CI runs it after the shader
 chain.
 
-## The numbers (aurora 4613fc6; unchanged at 759809b, 21 Dec)
+## The numbers (aurora 7bb50c1)
 - **103 distinct calls from 24 files.** 68 do real work; the other 35 are reference counting (`AddRef`/`Release`) and
   freeing returned arrays (`FreeMembers`).
 - **71 map rows:** 53 small (one or two Vulkan calls), 16 medium (our own bookkeeping), 2 large (a subsystem).

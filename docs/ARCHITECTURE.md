@@ -38,6 +38,8 @@ These cost the most time to find, and may save someone else some.
   written past its end. `scripts/descriptor_pool_check.sh` shows it on a computer.
 - **File reads.** The toolchain's C++ library reads files 4 KB at a time, and each trip costs about 80 microseconds. Reading 4.9 MB took about
   0.1 s, with the game waiting (patch 0011).
+- **Film clips.** The Wii's video decoder is heavy work for one thread: it held the selection menus at 26 fps on the console. WiiCompiled
+  0.9.14 decodes on a thread of its own.
 - **Compiler profile.** WiiCompiled ships one made with a newer clang than ours can read, and quietly builds without it.
   `scripts/game_profile.sh` records our own.
 
