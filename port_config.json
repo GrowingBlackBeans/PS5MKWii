@@ -2,7 +2,7 @@
   "slug": "ps5mkwii",
   "app_name": "PS5MKWii",
   "title_id": "PPSA98630",
-  "title_id_note": "Provisional (15 Dec 2026). Chosen clear of PPSA992xx (Cloudiny), PPSA98515 (EglantinePS5) and PPSA99999 (boilerplate default).",
+  "title_id_note": "Provisional. Chosen clear of the ids other PS5 homebrew uses.",
   "env_prefix": "PS5MKWII_",
   "c_prefix": "mkw_ps5",
   "upstream": {
@@ -55,7 +55,7 @@
   "renderer": {
     "path": "vulkan-direct",
     "vulkan": "RADV on PS5 (mihawk-99)",
-    "aurora_attach": "undecided: A = WebGPU-subset layer on Vulkan (try first), B = rewrite aurora GPU code",
+    "aurora_attach": "a WebGPU layer on Vulkan (ps5/webgpu)",
     "shader_ir": "WGSL from aurora, to SPIR-V",
     "tint": {
       "dawn_commit": "1155e0ed531126f33a1279afa029349651ca1c93",

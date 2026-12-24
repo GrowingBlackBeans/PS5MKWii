@@ -1,4 +1,4 @@
-# Local only: session files, transcripts, console results (tools/file_console_run.py)
+# Local only
 sessions/
 console-inbox/
 .DS_Store

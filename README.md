@@ -22,7 +22,7 @@ Tested on a base PS5 with firmware 13.60, using the US disc (RMCE01).
 | 3 and 4 players | 🟡 works in the desktop test; not yet tried on a PS5 |
 | Sound | ✅ |
 | DualSense | ✅ buttons and sticks; 🟡 rumble and motion not yet confirmed |
-| Menus | 🟡 the frame rate dipped on some screens; a fix is in, not yet tried on a PS5 |
+| Menus | 🟡 slow for a while after the film clips (down to about 26 fps); a newer WiiCompiled fixes the cause, and is next |
 | European (RMCP01) and Japanese (RMCJ01) discs | 🟡 supported by WiiCompiled; not yet tried here |
 | Online play, Retro Rewind | ❌ planned for later |
 
@@ -170,8 +170,8 @@ flowchart LR
 - **Everything else:** `ps5/platform/` covers what the console lacks, and `ps5/patches/` holds our few changes to WiiCompiled.
 
 Most of it can be tested without a console. `scripts/game_rehearsal.sh` runs the real game on your computer with stand-in PS5
-controllers and sound, and the checks in `scripts/*_check.sh` cover each layer. The full story is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
-and the console test log is in [docs/CONSOLE.md](docs/CONSOLE.md).
+controllers and sound, and the checks in `scripts/*_check.sh` cover each layer.
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Contributing
 

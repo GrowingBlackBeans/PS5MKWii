@@ -1,3 +1,3 @@
 # ps5/
 
-To come in Phase 0-2. See OVERVIEW.md.
+What stands between WiiCompiled and the console. See [the overview](../docs/ARCHITECTURE.md#the-ps5-layers).

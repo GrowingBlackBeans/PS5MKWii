@@ -26,20 +26,18 @@ in Wii mode (vWii).
 | `RMCP01.bca` | A tiny file with the disc's burst cutting area. Not needed |
 
 - **Whole size:** a single-layer Wii disc image is **4,699,979,776 bytes** (about 4.38 GiB) once joined.
-- **Join the parts** on the Mac: `cat RMCP01.part0.iso RMCP01.part1.iso > RMCP01.iso`, then check
+- **Join the parts** on your computer: `cat RMCP01.part0.iso RMCP01.part1.iso > RMCP01.iso`, then check
   `shasum -a 1 RMCP01.iso` against the SHA-1 in the dumpinfo file. The dumpinfo file should also say the dump
   matched Redump.
 - **Optional, smaller:** Dolphin can convert the ISO to **RVZ** (lossless), which WiiCompiled also accepts. Keep the
   verified ISO as your master copy anyway.
-- **Moving it to the Mac:** use a stick formatted **exFAT** (FAT32 can't hold the joined 4.38 GiB file), or copy
-  the two parts and join them on the Mac.
+- **Moving it to your computer:** use a stick formatted **exFAT** (FAT32 can't hold the joined 4.38 GiB file), or copy
+  the two parts and join them there.
 
 ## Where it goes
-**In `disc/`, at the top of the main project folder** (not in a worktree, which gets deleted). Git ignores that folder and
-every disc image type, so it stays on this Mac. If a file is forced past that, `tools/verify_clean.py` (run before every
-commit) and the pre-push hook refuse disc images and extracted game files.
+Put it in `disc/`, at the top of the project folder. Git ignores that folder and every disc image type, so it stays on your computer. If a
+file is forced past that, `tools/verify_clean.py` refuses disc images and extracted game files.
 
-**Keep a second copy of the verified dump elsewhere** (the USB stick, or the machine that joined it). `git clean -x` deletes ignored files, `disc/` included.
+**Keep a second copy of the verified dump somewhere else.** `git clean -x` deletes ignored files, `disc/` included.
 
-The builder will take the image's path as an argument. The image stays encrypted on disk; WiiCompiled's setup (nodtool) extracts
-`main.dol`, `StaticR.rel` and the game files from it when it runs.
+Then unpack it as the [README](../README.md#build-it) says.
