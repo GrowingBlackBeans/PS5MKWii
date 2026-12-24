@@ -1,0 +1,135 @@
+--- a/meson.build	2026-12-15 20:51:17.709473011 +0000
++++ b/meson.build	2026-12-24 14:56:41.987330012 +0000
+@@ -159,7 +159,7 @@
+ 
+ with_any_opengl = with_opengl or with_gles1 or with_gles2
+ 
+-system_has_kms_drm = ['openbsd', 'netbsd', 'freebsd', 'gnu/kfreebsd', 'dragonfly', 'linux', 'sunos', 'android', 'managarm'].contains(host_machine.system())
++system_has_kms_drm = false
+ 
+ gallium_drivers = get_option('gallium-drivers')
+ if gallium_drivers.contains('auto')
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c	2026-12-15 20:51:17.767473011 +0000
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_platform.c	2026-12-24 15:04:39.798817011 +0000
+@@ -184,10 +184,14 @@
+     * CLFLUSH does, but not one after another; the closing MFENCE orders them
+     * before every later store and load (a submission, or a read of what the
+     * GPU wrote). A submission's words took one serialising CLFLUSH a line. */
+-   __builtin_ia32_mfence();
++   __sync_synchronize();
+    for (; at < end; at += line)
++#if defined(__x86_64__)
+       __asm__ volatile("clflushopt %0" : "+m"(*(volatile char *)at));
+-   __builtin_ia32_mfence();
++#else
++      (void)at;
++#endif
++   __sync_synchronize();
+ }
+ 
+ static bool
+@@ -782,7 +786,7 @@
+ /* The window is reserved at the console's address, so 32-bit pointers carry
+  * the same high word on both; buffers outside it are ordinary mappings. */
+ static struct radv_ps5_granules radv_ps5_window;
+-#define RADV_PS5_WINDOW_GRANULE UINT64_C(0x10000)
++#define RADV_PS5_WINDOW_GRANULE UINT64_C(0x4000)
+ 
+ static void
+ radv_ps5_platform_once(void)
+@@ -837,14 +841,14 @@
+    *out = (struct radv_ps5_memory){.physical = -1};
+    bytes = align64(MAX2(bytes, 1), RADV_PS5_PAGE_BYTES);
+    if (window32) {
+-      const uint32_t count = (uint32_t)DIV_ROUND_UP(bytes, RADV_PS5_WINDOW_GRANULE);
++      const uint32_t count = (uint32_t)DIV_ROUND_UP(bytes, RADV_PS5_WINDOW_GRANULE) + 1; /* + a guard page */
+       const uint32_t first = radv_ps5_granules_take(
+          &radv_ps5_window, count, (uint32_t)MAX2(util_next_power_of_two64(alignment) / RADV_PS5_WINDOW_GRANULE, 1));
+       if (first == UINT32_MAX)
+          return false;
+       uint8_t *const cpu = (uint8_t *)(uintptr_t)(RADV_PS5_WINDOW_BASE + (uint64_t)first * RADV_PS5_WINDOW_GRANULE);
+       const uint64_t span = (uint64_t)count * RADV_PS5_WINDOW_GRANULE;
+-      if (mprotect(cpu, span, PROT_READ | PROT_WRITE) != 0) {
++      if (mprotect(cpu, span - RADV_PS5_WINDOW_GRANULE, PROT_READ | PROT_WRITE) != 0) {
+          radv_ps5_granules_give(&radv_ps5_window, first, count);
+          return false;
+       }
+@@ -974,14 +978,53 @@
+    *memory = (struct radv_ps5_memory){.physical = -1};
+ }
+ 
++struct slow_item { volatile uint32_t *marker; uint32_t value; int ms; };
++static struct slow_item slow_q[8192];
++static unsigned slow_head, slow_tail;
++static mtx_t slow_lock;
++static cnd_t slow_cnd;
++static int slow_body(void *unused)
++{
++   (void)unused;
++   for (;;) {
++      mtx_lock(&slow_lock);
++      while (slow_head == slow_tail)
++         cnd_wait(&slow_cnd, &slow_lock);
++      const struct slow_item it = slow_q[slow_head++ % 8192];
++      mtx_unlock(&slow_lock);
++      radv_ps5_sleep_us(it.ms * 1000);
++      if (it.marker)
++         p_atomic_set(it.marker, it.value);
++   }
++   return 0;
++}
++static void slow_init(void)
++{
++   mtx_init(&slow_lock, mtx_plain);
++   cnd_init(&slow_cnd);
++   thrd_t t;
++   thrd_create(&t, slow_body, NULL);
++}
++
+ int
+ radv_ps5_submit(uint32_t *words, uint32_t count, volatile uint32_t *marker, uint32_t marker_value)
+ {
+    (void)words;
+    (void)count;
+-   /* Nothing runs the words on a PC; the submission completes at once. */
+-   if (marker)
+-      *marker = marker_value;
++   static int ms = -1;
++   if (ms < 0)
++      ms = getenv("FAKE_GPU_MS") ? atoi(getenv("FAKE_GPU_MS")) : 0;
++   if (!ms) {
++      if (marker)
++         *marker = marker_value;
++      return 0;
++   }
++   static once_flag once = ONCE_FLAG_INIT;
++   call_once(&once, slow_init);
++   mtx_lock(&slow_lock);
++   slow_q[slow_tail++ % 8192] = (struct slow_item){marker, marker_value, ms};
++   cnd_signal(&slow_cnd);
++   mtx_unlock(&slow_lock);
+    return 0;
+ }
+ 
+--- a/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.c	2026-12-15 20:51:17.767473011 +0000
++++ b/src/amd/vulkan/winsys/ps5/radv_ps5_winsys.c	2026-12-24 14:57:37.810734010 +0000
+@@ -114,7 +114,7 @@
+          return false;
+       }
+       if (now < spin_until)
+-         __builtin_ia32_pause();
++         ((void)0);
+       else
+          radv_ps5_sleep_us(1000);
+    }
+--- a/src/amd/vulkan/layers/radv_threaded_layer.c	2026-12-15 20:51:17.764473011 +0000
++++ b/src/amd/vulkan/layers/radv_threaded_layer.c	2026-12-24 14:57:37.810734010 +0000
+@@ -101,7 +101,7 @@
+          mtx_unlock(&rec->lock);
+          const uint64_t until = radv_threaded_now_ns() + RADV_THREADED_SPIN_NS;
+          while (!p_atomic_read(&rec->queued) && radv_threaded_now_ns() < until)
+-            __builtin_ia32_pause();
++            ((void)0);
+          mtx_lock(&rec->lock);
+ 
+          if (list_is_empty(&rec->batches) && !rec->stop) {

@@ -38,10 +38,14 @@ bool WGPUDeviceImpl::allocate_set(VkDescriptorSetLayout set_layout, VkDescriptor
         }
     }
     // Sized for aurora: per frame, a few uniform groups with dynamic offsets and one texture group per draw.
+    // The 4 samplers over 2048 are room the pool needs: RADV frees RADV_POOL_HEAP_OFFSET (32) bytes more to a pool's sets
+    // than the memory it allocates, so a full pool's last set can lie past its end. Without them these sizes come to exactly
+    // 10 pages of 16 KiB, with nothing mapped after, and the game crashed there as a race loaded its Mii spectators (console
+    // runs 2026-12-24/01 and 02; scripts/descriptor_pool_check.sh). With them the last page has room to spare.
     const VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1024},         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1024},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1024},         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 256},
-        {VK_DESCRIPTOR_TYPE_SAMPLER, 2048},                {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, 2048 + 4},            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2048},
     };
     VkDescriptorPoolCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     ci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT; // bind groups come and go one by one
