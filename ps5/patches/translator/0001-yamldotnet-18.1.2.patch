@@ -1,0 +1,14 @@
+Upstream's 2b33961 ("update yamldotnet"), taken early: YamlDotNet 15.1.2 has a published vulnerability
+(GHSA-r5w3-c3gf-w53h), so the translator no longer builds. Drop this when the pin passes 2b33961.
+
+--- a/translator/src/Translator.Cli/Translator.Cli.csproj
++++ b/translator/src/Translator.Cli/Translator.Cli.csproj
+@@ -20,7 +20,7 @@
+   </ItemGroup>
+ 
+   <ItemGroup>
+-    <PackageReference Include="YamlDotNet" Version="15.1.2" />
++    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+   </ItemGroup>
+ 
+ </Project>

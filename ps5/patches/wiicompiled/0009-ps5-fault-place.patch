@@ -1,0 +1,52 @@
+--- a/runtime/src/main.cpp
++++ b/runtime/src/main.cpp
+@@ -1442,7 +1442,39 @@
+     }
+     std::cerr.flush();
+ }
++
++#if defined(__PROSPERO__)
++void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid);
+ 
++// PS5MKWii: the console has no backtrace(), and without one a crash took a day to place (runs 2026-12-24/01 and 02). Where
++// the program stopped and who called it, from the frame pointers it is compiled with, as distances from this handler:
++// scripts/crash_place.sh turns them into function names with the build's own ELF.
++void LogHostFaultPlace(void* ucontextVoid) {
++    if (ucontextVoid == nullptr) return;
++    const auto& mc = static_cast<ucontext_t*>(ucontextVoid)->uc_mcontext;
++    const auto handler = reinterpret_cast<uintptr_t>(&PosixMemoryFaultHandler);
++    char line[64];
++    const auto place = [&](const char* what, uintptr_t at) {
++        const bool before = at < handler;
++        std::snprintf(line, sizeof(line), "[fault] %s handler%c0x%llx", what, before ? '-' : '+',
++                      static_cast<unsigned long long>(before ? handler - at : at - handler));
++        std::cerr << line << std::endl;
++    };
++    place("at", static_cast<uintptr_t>(mc.mc_rip));
++    auto frame = static_cast<uintptr_t>(mc.mc_rbp);
++    const auto bottom = static_cast<uintptr_t>(mc.mc_rsp);
++    for (int depth = 0; depth < 48; ++depth) {
++        // Each frame lies above the last, within the stack: anything else is not a frame pointer.
++        if (frame % 8 != 0 || frame < bottom || frame - bottom > 0x100000) break;
++        const auto* words = reinterpret_cast<const uintptr_t*>(frame);
++        if (words[1] == 0) break;
++        place("from", words[1]);
++        if (words[0] <= frame) break;
++        frame = words[0];
++    }
++}
++#endif
++
+ void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
+     void* faultAddress = info != nullptr ? info->si_addr : nullptr;
+     bool isWrite = false;
+@@ -1507,6 +1539,9 @@
+     ShowRuntimeFatalPopup("a native crash occurred", popupDetails.str());
+     DumpHostStackTrace();
+     WriteFatalLogImpl(sig == SIGBUS ? "sigbus" : "sigsegv");
++#if defined(__PROSPERO__)
++    LogHostFaultPlace(ucontextVoid); // last: everything else is saved by now
++#endif
+ 
+     std::cerr.flush();
+     std::cout.flush();

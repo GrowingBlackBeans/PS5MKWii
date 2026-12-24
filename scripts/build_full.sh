@@ -8,7 +8,8 @@
 #   upstream_sources.txt   files of third_party/wiicompiled copied unchanged onto the include path
 #   vulkan                 (empty file) link RADV and the AGC import stubs
 #   shaders/*.vert|frag|comp  GLSL compiled to SPIR-V arrays in shaders.h (needs the vulkan marker)
-#   prebuild.sh            sourced before compiling; may add to the objects array
+#   prebuild.sh            sourced before compiling; may add to the objects array, and to app_files the files and
+#                          folders to copy beside eboot.bin (/app0 on the console)
 # It includes "common/..." to get apps/common.
 #
 # The recipe is PS5_Vulkan's (tools/build-radv-title.sh, tools/radv-link.sh, Copyright (C) 2026 Mihawk-99,
@@ -78,7 +79,7 @@ if $vulkan && compgen -G "/src/$dir/shaders/*" > /dev/null; then
     done
 fi
 
-objects=()
+objects=() app_files=()
 # An app may make objects of its own: its prebuild.sh is sourced here, with cc, $work, $pv, $sdk_root and this
 # objects array (spikes/platform-tests builds WiiCompiled's platform tests this way).
 if [[ -f /src/$dir/prebuild.sh ]]; then
@@ -223,15 +224,24 @@ app=$out/$title_id
 rm -rf "$out"; mkdir -p "$app/sce_sys" "$app/sce_module"
 "$tool" self --sign --in "$work/eboot.elf" --out "$app/eboot.bin" --magic "$fself_magic"
 cp "/src/$dir/sce_sys/param.json" "$app/sce_sys/param.json"
-for asset in icon0.png pic0.dds pic1.dds snd0.at9; do   # the boilerplate's placeholder art
-    cp "/src/third_party/ps5-native-app-boilerplate/sce_sys/$asset" "$app/sce_sys/$asset"
+for asset in icon0.png pic0.dds pic1.dds snd0.at9; do   # the app's own art, or the boilerplate's placeholder
+    if [[ -f /src/$dir/sce_sys/$asset ]]; then
+        cp "/src/$dir/sce_sys/$asset" "$app/sce_sys/$asset"
+    elif [[ -f /src/$dir/sce_sys/$asset.xz ]]; then
+        python3 -I -c 'import lzma,shutil,sys; shutil.copyfileobj(lzma.open(sys.argv[1]), open(sys.argv[2], "wb"))' \
+            "/src/$dir/sce_sys/$asset.xz" "$app/sce_sys/$asset"
+    else
+        cp "/src/third_party/ps5-native-app-boilerplate/sce_sys/$asset" "$app/sce_sys/$asset"
+    fi
 done
+bash /src/third_party/ps5-native-app-boilerplate/tools/validate-assets.sh "$app/sce_sys"
 [[ -f $pv/runtime/libc.prx ]] || (cd "$pv" && bash tools/rebuild-libc.sh >/dev/null)
 (cd "$pv/runtime" && sha256sum --check --strict --quiet libc.prx.sha256)
 cp "$pv/runtime/libc.prx" "$app/sce_module/libc.prx"
 "$tool" self --inspect --file "$app/sce_module/libc.prx" | grep -q "integrity: valid"
 "$tool" self --inspect --file "$app/eboot.bin" | grep -q "integrity: valid"
 cp "$work/llvm-pie.elf" "$out/$title_id-llvm-pie.elf"
+for f in ${app_files[@]+"${app_files[@]}"}; do cp -r "$f" "$app/"; done
 (cd "$out" && python3 -m zipfile -c "$title_id.zip" "$title_id")
 printf 'full route: %s%s\n' "$title_id" "$($vulkan && echo ' (with RADV)')"
 python3 -I /src/scripts/check_app.py "$app"

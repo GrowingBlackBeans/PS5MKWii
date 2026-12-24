@@ -75,12 +75,8 @@ output:
 """)
 EOF
 
-# 2 the translator, built as upstream builds it, from a copy: dotnet writes obj/ folders beside each project, and
-#   the submodule must stay untouched
-tsrc=/cache/stage/wiicompiled-translator
-rsync -a --delete --exclude .git --exclude aurora-main --exclude 'obj/' --exclude 'bin/' "$upstream/" "$tsrc/"
-dotnet build "$tsrc/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release --disable-build-servers \
-    -o /cache/build/translator > /cache/build/translator.build.log 2>&1 || { tail -20 /cache/build/translator.build.log >&2; exit 1; }
+# 2 the translator, then its three steps
+/src/scripts/build_translator.sh
 translator() { (cd "$ws" && dotnet /cache/build/translator/Translator.Cli.dll "$@"); }
 translator translate-recursive "$entry" --project recomp.yml --output-metadata generated/base_translation_output.json \
     --threads "$(nproc)" > "$ws/translate.log" 2>&1 || { tail -20 "$ws/translate.log" >&2; exit 1; }
@@ -113,14 +109,7 @@ fi
 #   link it with the full-route recipe. Until the SDL shim and the option A layer exist the link cannot finish;
 #   the undefined symbols are then sorted by which of them must provide each (build/synthetic/undefined.json).
 cfg=/cache/build/synthetic-ps5-cfg
-sdk=/cache/deps/PS5_Vulkan/.deps/native/ps5-payload-sdk
-[[ -f $sdk/toolchain/prospero.cmake ]] || { echo "run scripts/setup_vulkan.sh first" >&2; exit 2; }
-rm -rf "$cfg"; mkdir -p "$cfg/.cmake/api/v1/query"
-touch "$cfg/.cmake/api/v1/query/codemodel-v2"
-cmake -S "$ws/runtime" -B "$cfg" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE=/src/ps5/cmake/ps5-as-linux.cmake -DPS5_SDK_TOOLCHAIN="$sdk/toolchain/prospero.cmake" \
-    -DMKW_BUILD_PRODUCTS=ON -DMKW_BUILD_PLATFORM_TESTS=OFF -DMKW_AURORA_DIR="$aurora" -DSDL_UNIX_CONSOLE_BUILD=ON \
-    > "$cfg.configure.log" 2>&1 || { tail -30 "$cfg.configure.log" >&2; exit 1; }
+/src/scripts/configure_product_ps5.sh "$ws" "$cfg"
 report=/src/build/synthetic
 mkdir -p "$report"
 if SYNTHETIC_PS5_CFG=$cfg LINK_EXTRA=--error-limit=0 /src/scripts/build_full.sh spikes/synthetic > "$report/ps5-build.log" 2>&1; then

@@ -1,0 +1,187 @@
+--- a/runtime/src/settings_overlay.cpp
++++ b/runtime/src/settings_overlay.cpp
+@@ -33,6 +33,7 @@
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
++#include <filesystem>
+ #include <limits>
+ #include <iostream>
+ #include <string>
+@@ -331,8 +332,43 @@
+ 
+ float Scaled(float size) {
+     return size * ImGui::GetIO().FontGlobalScale;
++}
++
++// PS5MKWii: the messages shown over the game are read from a sofa, so they use a smooth font in sizes given for a
++// 1080-line picture, whatever the real one is. Upstream draws them 11 to 16 pixels tall, even in 4K.
++constexpr float kTvFontPixels = 72.0f;
++constexpr float kTvTitleSize = 60.0f;
++constexpr float kTvMessageSize = 36.0f;
++constexpr float kTvStatusSize = 28.0f;
++ImFont* g_tvFont = nullptr;
++
++void LoadTvFont() {
++    const auto directory = RuntimeConfigFile::ExecutableDirectory();
++    if (!directory || ImGui::GetCurrentContext() == nullptr) return;
++    const std::filesystem::path path = *directory / "Roboto-Medium.ttf";
++    std::error_code error;
++    if (!std::filesystem::is_regular_file(path, error)) {
++        RT_LOG(RT_TAG_RUNTIME) << "Roboto-Medium.ttf is not beside the program: messages use the built-in font" << std::endl;
++        return;
++    }
++    ImFontAtlas* fonts = ImGui::GetIO().Fonts;
++    if (fonts->Fonts.empty()) fonts->AddFontDefault(); // stays the font of the settings and debug windows
++    g_tvFont = fonts->AddFontFromFileTTF(path.string().c_str(), kTvFontPixels);
++}
++
++float TvPixels(float size) {
++    return size * ImGui::GetIO().DisplaySize.y / 1080.0f;
+ }
+ 
++void PushTvFont() {
++    ImGui::PushFont(g_tvFont != nullptr ? g_tvFont : ImGui::GetFont());
++}
++
++// For the current window, after PushTvFont
++void SetTvTextSize(float size) {
++    ImGui::SetWindowFontScale(TvPixels(size) / (ImGui::GetFont()->FontSize * ImGui::GetIO().FontGlobalScale));
++}
++
+ void CenterPrompt() {
+     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+ }
+@@ -1728,7 +1764,7 @@
+     }
+ 
+     const ImGuiIO& io = ImGui::GetIO();
+-    constexpr float kMargin = 10.0f;
++    const float kMargin = TvPixels(24.0f);
+     const float top = menuHeight + kMargin;
+     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - kMargin, top), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+     ImGui::SetNextWindowBgAlpha(0.55f);
+@@ -1739,7 +1775,9 @@
+                                          ImGuiWindowFlags_NoMove |
+                                          ImGuiWindowFlags_NoNav |
+                                          ImGuiWindowFlags_NoSavedSettings;
++    PushTvFont();
+     if (ImGui::Begin("FPS Overlay", nullptr, kFlags)) {
++        SetTvTextSize(kTvStatusSize);
+         if (showFps && presentTiming.sampleCount == 0) {
+             ImGui::TextUnformatted("FPS: --");
+         } else if (showFps) {
+@@ -1767,15 +1805,18 @@
+                                targetFps, refreshRate);
+         }
+         if (g_debugOverlay) {
++            ImGui::PushFont(io.Fonts->Fonts[0]);
+             ImGui::SetWindowFontScale(0.9f);
+             debug_overlay::DrawPresentSection(targetFps);
+             debug_overlay::DrawGameFrameSection();
+             debug_overlay::DrawInterpolationSection(targetFps);
+             debug_overlay::DrawRendererSection(refreshRate, g_vsync);
+             ImGui::SetWindowFontScale(1.0f);
++            ImGui::PopFont();
+         }
+     }
+     ImGui::End();
++    ImGui::PopFont();
+ }
+ 
+ void DrawShaderCompilationStatus(float menuHeight) {
+@@ -1784,11 +1825,12 @@
+         return;
+     }
+ 
+-    constexpr float kMargin = 10.0f;
++    const float kMargin = TvPixels(24.0f);
+     const float top = menuHeight + kMargin;
+     ImGui::SetNextWindowPos(ImVec2(kMargin, top), ImGuiCond_Always);
+     ImGui::SetNextWindowBgAlpha(0.55f);
+-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f, 4.0f));
++    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(TvPixels(14.0f), TvPixels(8.0f)));
++    PushTvFont();
+     constexpr ImGuiWindowFlags kFlags = ImGuiWindowFlags_AlwaysAutoResize |
+                                         ImGuiWindowFlags_NoDecoration |
+                                         ImGuiWindowFlags_NoFocusOnAppearing |
+@@ -1797,10 +1839,11 @@
+                                         ImGuiWindowFlags_NoNav |
+                                         ImGuiWindowFlags_NoSavedSettings;
+     if (ImGui::Begin("Shader Compilation Status", nullptr, kFlags)) {
+-        ImGui::SetWindowFontScale(0.85f);
+-        ImGui::Text("%u shader%s compiling", queuedPipelines, queuedPipelines == 1 ? "" : "s");
++        SetTvTextSize(kTvStatusSize);
++        ImGui::Text("Preparing graphics: %u left", queuedPipelines);
+     }
+     ImGui::End();
++    ImGui::PopFont();
+     ImGui::PopStyleVar();
+ }
+ 
+@@ -1822,32 +1865,37 @@
+                                         ImGuiWindowFlags_NoNav |
+                                         ImGuiWindowFlags_NoSavedSettings |
+                                         ImGuiWindowFlags_NoBringToFrontOnFocus;
++    PushTvFont();
+     if (ImGui::Begin("Wiicompiled Startup", nullptr, kFlags)) {
+-        ImGui::SetWindowFontScale(1.25f);
+-        constexpr const char* kTitle = "WiiCompiled";
+-        const ImVec2 titleSize = ImGui::CalcTextSize(kTitle);
+-        const float titleX = std::max(0.0f, (viewport->Size.x - titleSize.x) * 0.5f);
+-        const float startY = std::max(0.0f, (viewport->Size.y - titleSize.y) * 0.5f);
+-        ImGui::SetCursorPos(ImVec2(titleX, startY));
+-        ImGui::TextUnformatted(kTitle);
+-        float nextY = startY + titleSize.y + 12.0f;
++        const auto centered = [viewport](const char* text, float size, float y) {
++            SetTvTextSize(size);
++            ImGui::SetCursorPos(ImVec2(std::max(0.0f, (viewport->Size.x - ImGui::CalcTextSize(text).x) * 0.5f), y));
++            ImGui::TextUnformatted(text);
++        };
++        const float middle = viewport->Size.y * 0.5f;
++        centered("WiiCompiled", kTvTitleSize, middle - TvPixels(110.0f));
+         if (g_bootShaderNotice && !g_bootShadersReady.load(std::memory_order_relaxed)) {
+-            ImGui::SetWindowFontScale(0.9f);
++            const uint32_t left = aurora_get_queued_pipeline_count();
++            static uint32_t most = 0;
++            most = std::max(most, left);
+             char line[96];
+-            std::snprintf(line, sizeof(line), "Compiling shaders, please hold on: %u remaining",
+-                          aurora_get_queued_pipeline_count());
+-            const float lineX = std::max(0.0f, (viewport->Size.x - ImGui::CalcTextSize(line).x) * 0.5f);
+-            ImGui::SetCursorPos(ImVec2(lineX, startY + titleSize.y * 1.8f));
+-            ImGui::TextUnformatted(line);
+-            nextY = ImGui::GetCursorPosY() + 4.0f;
++            std::snprintf(line, sizeof(line), "Preparing graphics: %u left", left);
++            centered(line, kTvMessageSize, middle);
++            const ImVec2 bar(TvPixels(720.0f), TvPixels(14.0f));
++            const ImVec2 at(viewport->Pos.x + (viewport->Size.x - bar.x) * 0.5f,
++                            viewport->Pos.y + middle + TvPixels(66.0f));
++            const float done = most > 0 ? 1.0f - static_cast<float>(left) / static_cast<float>(most) : 1.0f;
++            ImDrawList* draw = ImGui::GetWindowDrawList();
++            draw->AddRectFilled(at, ImVec2(at.x + bar.x, at.y + bar.y), IM_COL32(255, 255, 255, 50), bar.y * 0.5f);
++            if (bar.x * done >= bar.y) {
++                draw->AddRectFilled(at, ImVec2(at.x + bar.x * done, at.y + bar.y), IM_COL32(255, 176, 46, 255),
++                                    bar.y * 0.5f);
++            }
++            centered("The first start takes the longest", kTvStatusSize, middle + TvPixels(104.0f));
+         }
+-        constexpr const char* kHint = "Press F10 to open settings";
+-        ImGui::SetWindowFontScale(0.8f);
+-        const ImVec2 hintSize = ImGui::CalcTextSize(kHint);
+-        ImGui::SetCursorPos(ImVec2(std::max(0.0f, (viewport->Size.x - hintSize.x) * 0.5f), nextY));
+-        ImGui::TextUnformatted(kHint);
+     }
+     ImGui::End();
++    ImGui::PopFont();
+     ImGui::PopStyleVar();
+     ImGui::PopStyleColor();
+ }
+@@ -2061,6 +2109,7 @@
+ } // namespace
+ 
+ void InitializeRuntimeSettings() noexcept {
++    LoadTvFont();
+     PAD_HLE_SetRumbleEnabled(g_rumbleEnabled);
+     InputBindings::Reload();
+     controller_mapping_wizard::LoadPersistedMappings();

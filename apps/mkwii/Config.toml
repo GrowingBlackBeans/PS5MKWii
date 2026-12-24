@@ -1,0 +1,18 @@
+# PS5MKWii: WiiCompiled's settings for the console, copied to /data/ps5mkwii/WiiCompiled/Config.toml.
+# Anything not set here keeps WiiCompiled's default; the game's settings menu may rewrite this file.
+
+[video]
+widescreen = true
+resolution_multiplier = 1.0
+show_fps = true
+
+[network]
+# Version 1 is offline.
+enabled = false
+
+[discord]
+enabled = false
+
+[paths]
+# The extracted disc: a folder holding files/ and sys/.
+dvd_root = "/data/ps5mkwii/game"
