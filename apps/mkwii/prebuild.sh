@@ -10,4 +10,7 @@ assets=/src/third_party/wiicompiled/runtime/assets
 cp -r "$assets/wii" "$work/wii_bootstrap"
 # The font of the messages over the game (patch 0008): Roboto, Apache 2.0, from the ImGui sources the product is built with.
 app_files+=("$cfg/_deps/imgui-src/misc/fonts/Roboto-Medium.ttf")
-app_files+=("$assets/dsp/dsp_coef.bin" "$assets/certs/cacert.pem" "$assets/pipeline/initial_pipeline_cache.db" "$work/wii_bootstrap")
+# The graphics pipelines to make behind the start screen: ours, if scripts/game_profile.sh has run, else upstream's.
+cp "$assets/pipeline/initial_pipeline_cache.db" "$work/initial_pipeline_cache.db"
+[[ ! -f /cache/build/game-profile/pipelines.db ]] || cp /cache/build/game-profile/pipelines.db "$work/initial_pipeline_cache.db"
+app_files+=("$assets/dsp/dsp_coef.bin" "$assets/certs/cacert.pem" "$work/initial_pipeline_cache.db" "$work/wii_bootstrap")

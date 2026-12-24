@@ -17,10 +17,13 @@ rsync -a --exclude .git "$upstream/aurora-main" "$tmp/"
 for p in /src/ps5/patches/wiicompiled/*.patch; do (cd "$tmp" && git apply -p1 --include='aurora-main/*' "$p"); done
 rsync -a --checksum --delete "$tmp/aurora-main/" "$ws/aurora-main/"
 
+profile=/cache/build/game-profile/translated.profdata # scripts/game_profile.sh
+[[ -f $profile ]] || profile=
+# MKW_DIRECT_DISC_READS: read the disc's files as the PS5 build does (patch 0011).
 cmake -S "$ws/runtime" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
     -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
     -DMKW_BUILD_PRODUCTS=ON -DMKW_BUILD_PLATFORM_TESTS=OFF -DMKW_AURORA_DIR="$ws/aurora-main" \
-    -DSDL_UNIX_CONSOLE_BUILD=ON > "$native.configure.log" 2>&1 || { tail -30 "$native.configure.log" >&2; exit 1; }
+    -DSDL_UNIX_CONSOLE_BUILD=ON -DCMAKE_CXX_FLAGS=-DMKW_DIRECT_DISC_READS -DMKW_TRANSLATED_PGO_PROFILE="$profile" > "$native.configure.log" 2>&1 || { tail -30 "$native.configure.log" >&2; exit 1; }
 t0=$SECONDS
 ninja -C "$native" WiiCompiled > "$native.build.log" 2>&1 ||
     { grep -E 'error|FAILED|Killed' "$native.build.log" | head -30 >&2; tail -5 "$native.build.log" >&2; exit 1; }

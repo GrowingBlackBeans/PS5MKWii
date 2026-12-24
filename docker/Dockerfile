@@ -51,3 +51,6 @@ ENV CCACHE_DIR=/cache/ccache \
     DOTNET_NOLOGO=1
 
 WORKDIR /src
+
+# clang's profiling runtime, for scripts/game_profile.sh.
+RUN apt-get update && apt-get install -y --no-install-recommends libclang-rt-18-dev && rm -rf /var/lib/apt/lists/*

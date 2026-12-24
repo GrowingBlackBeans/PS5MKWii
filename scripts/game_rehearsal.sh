@@ -15,7 +15,8 @@ set -euo pipefail
 [[ -f /.dockerenv ]] || { echo "run inside the container: scripts/dock.sh scripts/game_rehearsal.sh" >&2; exit 2; }
 [[ -f /game/sys/main.dol ]] || { echo "set PS5MKWII_GAME_DIR to the extracted disc" >&2; exit 2; }
 seconds=${1:-60}; shift || true
-native=/cache/build/game-native aurora=/cache/stage/game/aurora-main layer=/cache/build/frame-loop-check out=/cache/build/game-rehearsal
+native=${REHEARSAL_NATIVE:-/cache/build/game-native} out=${REHEARSAL_OUT:-/cache/build/game-rehearsal}
+aurora=/cache/stage/game/aurora-main layer=/cache/build/frame-loop-check
 [[ -x $native/WiiCompiled ]] || { echo "run scripts/game_native.sh first" >&2; exit 2; }
 [[ -f $layer/BackendBinding.o ]] || { echo "run scripts/frame_loop_check.sh first" >&2; exit 2; }
 stale=$(find /src/tools/fake-sce /src/ps5/webgpu /src/ps5/sdl /src/ps5/tint_compile.cpp -type f -newer "$layer/surface.cpp.o" | head -3)
@@ -45,11 +46,13 @@ fi
 # What upstream ships beside the program, which looks for it there. The PS5 package needs the same files.
 cp -r "$native"/{dsp_coef.bin,cacert.pem,initial_pipeline_cache.db,wii_bootstrap} "$out/"
 cp "$native/_deps/imgui-src/misc/fonts/Roboto-Medium.ttf" "$out/"
+[[ ! -f /cache/build/game-profile/pipelines.db ]] || cp "${REHEARSAL_PIPELINES:-/cache/build/game-profile/pipelines.db}" "$out/initial_pipeline_cache.db"
 rm -rf "$out/frames" "$out/data"; mkdir -p "$out/frames" "$out/data/WiiCompiled"
 # The console's own settings, with the disc where it is here
 sed 's#^dvd_root = .*#dvd_root = "/game"#' /src/apps/mkwii/Config.toml > "$out/data/WiiCompiled/Config.toml"
 status=0
-(cd "$native" && MKW_CAPTURE_DIR=$out/frames MKW_CAPTURE_EVERY=${REHEARSAL_EVERY:-60} XDG_DATA_HOME=$out/data \
+pictures=$out/frames; [[ ${REHEARSAL_PICTURES:-1} != 0 ]] || pictures= # 0: only the log's lines
+(cd "$native" && MKW_CAPTURE_DIR=$pictures MKW_CAPTURE_EVERY=${REHEARSAL_EVERY:-60} XDG_DATA_HOME=$out/data \
     FAKE_SCE_PADS=${REHEARSAL_PADS:-} FAKE_SCE_PAD=${REHEARSAL_PAD:-} FAKE_SCE_AUDIO=$out/sound.pcm \
     timeout -s KILL "$seconds" "$out/product" "$@") > "$out/run.log" 2>&1 || status=$?
 if ((status == 137)); then echo "still running when stopped after $seconds s"; else echo "the game ended by itself with status $status"; fi

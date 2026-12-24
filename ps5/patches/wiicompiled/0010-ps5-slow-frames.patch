@@ -1,0 +1,189 @@
+diff --git a/runtime/include/perf_stats.h b/runtime/include/perf_stats.h
+index bbd2ec7..dcdc1c8 100644
+--- a/runtime/include/perf_stats.h
++++ b/runtime/include/perf_stats.h
+@@ -24,6 +24,8 @@ enum class WaitSite : uint8_t {
+     GxRingBackpressure,
+     // Not a wait: the host event pump (SDL, window, input), timed so frame traces can see it.
+     Events,
++    // Not a wait either: reading the disc's files, which the game thread does itself.
++    Disc,
+     Count,
+ };
+ 
+diff --git a/runtime/src/hle/storage/dvd.cpp b/runtime/src/hle/storage/dvd.cpp
+index 446f426..d75f3d1 100644
+--- a/runtime/src/hle/storage/dvd.cpp
++++ b/runtime/src/hle/storage/dvd.cpp
+@@ -3,6 +3,7 @@
+ #include "hle/dvd_contract.h"
+ #include "hle/runtime_parse_helpers.h"
+ #include "memory.h"
++#include "perf_stats.h"
+ 
+ // Defined in hle/gx/gx_objects.cpp. DVD reads are DMA-class writes to guest
+ // RAM: the game brackets them with DCInvalidateRange (not a flush), so the GX
+@@ -920,7 +921,8 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
+ 
+     std::vector<uint8_t> tempBuf;
+     DvdReadContract::HostReadFailure failure;
+-    if (!DvdReadContract::ReadExact(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
++    if (PerfStats::WaitScope timed{PerfStats::WaitSite::Disc};
++        !DvdReadContract::ReadExact(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
+         return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
+                             DvdReadContract::Describe(failure));
+     }
+@@ -987,7 +989,8 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
+         } else {
+             std::vector<uint8_t> tempBuf;
+             DvdReadContract::HostReadFailure failure;
+-            if (!DvdReadContract::ReadExact(readInfo.entry->hostPath,
++            if (PerfStats::WaitScope timed{PerfStats::WaitSite::Disc};
++                !DvdReadContract::ReadExact(readInfo.entry->hostPath,
+                                             readInfo.fileOffset,
+                                             readInfo.readLength,
+                                             tempBuf,
+diff --git a/runtime/src/perf_stats.cpp b/runtime/src/perf_stats.cpp
+index be7e44a..5075c23 100644
+--- a/runtime/src/perf_stats.cpp
++++ b/runtime/src/perf_stats.cpp
+@@ -1,5 +1,7 @@
+ #include "perf_stats.h"
+ 
++#include "guest_abi/guest_region.h"
++#include "memory.h"
+ #include "runtime_log.h"
+ 
+ #include <aurora/gfx.h>
+@@ -31,7 +33,7 @@ constexpr size_t kWindow = 240;
+ constexpr size_t kSiteCount = static_cast<size_t>(WaitSite::Count);
+ constexpr std::array<const char*, kSiteCount> kSiteNames{
+     "Other", "GXDrawDone", "GXGetVtx", "EndFrameSync",
+-    "BeginFrameSync", "FrameSlot", "VI", "AudioJoin", "GxRingBackpressure", "Events",
++    "BeginFrameSync", "FrameSlot", "VI", "AudioJoin", "GxRingBackpressure", "Events", "Disc",
+ };
+ 
+ thread_local Clock::duration t_wait{};
+@@ -325,6 +327,80 @@ void LogWindowExtras(Clock::time_point now) noexcept {
+     }
+ }
+ 
++// PS5MKWii: a console player sees a dip and cannot attach a profiler. Whenever frames came late, one line per game screen and
++// ten seconds says how many and where their time went. Always on for the PS5; MKW_SLOW_FRAMES=1 elsewhere.
++bool SlowFramesEnabled() noexcept {
++#if defined(__PROSPERO__)
++    return true;
++#else
++    static const bool enabled = std::getenv("MKW_SLOW_FRAMES") != nullptr;
++    return enabled;
++#endif
++}
++
++struct SlowFrames {
++    uint32_t screen = 0;
++    Clock::time_point since{};
++    int64_t cpuTicks = -1;
++    uint32_t frames = 0, late = 0;
++    double worstMs = 0, intervalMs = 0, busyMs = 0, cpuMs = 0; // sums over the late frames, but for the worst
++    std::array<double, kSiteCount> sitesMs{};
++};
++
++// The game's current section (0x20: a 1-player VS race, 0x21: a 2-player one), or 0 before it has one.
++uint32_t GuestScreen() noexcept {
++    try {
++        const uint32_t manager = Memory::Read32(MKW_GADDR(809C1E38));
++        const uint32_t section = manager != 0 ? Memory::Read32(manager) : 0;
++        return section != 0 ? Memory::Read32(section) : 0;
++    } catch (...) {
++        return 0;
++    }
++}
++
++void NoteSlowFrame(Clock::time_point now, double intervalMs, double busyMs) noexcept {
++    static SlowFrames w;
++    std::array<double, kSiteCount> sites{};
++    for (size_t i = 0; i < kSiteCount; ++i) {
++        // The frame trace, when on, takes these itself.
++        sites[i] = TraceEnabled() ? 0.0 : static_cast<double>(g_frameSiteNs[i].exchange(0, std::memory_order_relaxed)) / 1e6;
++    }
++    const int64_t ticks = ThreadCpuTicks();
++    const double cpuMs = ticks >= 0 && w.cpuTicks >= 0 ? static_cast<double>(ticks - w.cpuTicks) / 1e6 : 0.0;
++    const uint32_t screen = GuestScreen();
++    if (screen != w.screen || now - w.since >= std::chrono::seconds(10)) {
++        if (w.late > 2) {
++            std::string waits;
++            for (size_t i = 0; i < kSiteCount; ++i) {
++                if (w.sitesMs[i] / w.late >= 0.5) {
++                    char text[64];
++                    std::snprintf(text, sizeof(text), " %s %.1f", kSiteNames[i], w.sitesMs[i] / w.late);
++                    waits += text;
++                }
++            }
++            RT_LOGF("slow", "screen 0x%02x: %u of %u frames late, worst %.0f ms; a late one on average %.1f ms: game %.1f "
++                            "(processor %.1f); of it or waited for:%s\n",
++                    w.screen, w.late, w.frames, w.worstMs, w.intervalMs / w.late, w.busyMs / w.late, w.cpuMs / w.late,
++                    waits.empty() ? " none" : waits.c_str());
++        }
++        w = {};
++        w.screen = screen;
++        w.since = now;
++    }
++    w.cpuTicks = ticks;
++    ++w.frames;
++    if (intervalMs > 18.5) {
++        ++w.late;
++        w.worstMs = std::max(w.worstMs, intervalMs);
++        w.intervalMs += intervalMs;
++        w.busyMs += busyMs;
++        w.cpuMs += cpuMs;
++        for (size_t i = 0; i < kSiteCount; ++i) {
++            w.sitesMs[i] += sites[i];
++        }
++    }
++}
++
+ } // namespace
+ 
+ void FlushTrace() noexcept {
+@@ -335,7 +411,7 @@ void FlushTrace() noexcept {
+ }
+ 
+ bool Enabled() noexcept {
+-    return LoggingEnabled() || TraceEnabled() || g_overlayEnabled.load(std::memory_order_relaxed);
++    return SlowFramesEnabled() || LoggingEnabled() || TraceEnabled() || g_overlayEnabled.load(std::memory_order_relaxed);
+ }
+ 
+ void SetOverlayEnabled(bool enabled) noexcept {
+@@ -364,14 +440,14 @@ size_t CopyFrameHistory(FrameSample* samples, size_t capacity) noexcept {
+ }
+ 
+ void AddWait(WaitSite site, Clock::duration wait) noexcept {
+-    if (site != WaitSite::Events) {
++    if (site != WaitSite::Events && site != WaitSite::Disc) {
+         t_wait += wait;
+     }
+     SiteTotals& totals = g_sites[static_cast<size_t>(site)];
+     totals.count.fetch_add(1, std::memory_order_relaxed);
+     const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(wait).count();
+     totals.ns.fetch_add(ns, std::memory_order_relaxed);
+-    if (TraceEnabled()) {
++    if (TraceEnabled() || SlowFramesEnabled()) {
+         g_frameSiteNs[static_cast<size_t>(site)].fetch_add(ns, std::memory_order_relaxed);
+     }
+ }
+@@ -401,6 +477,15 @@ void OnFramePresented(const FrameTiming& timing) noexcept {
+         }
+         last = now;
+     }
++    if (SlowFramesEnabled()) {
++        static Clock::time_point last{};
++        if (last != Clock::time_point{}) {
++            const auto interval = now - last;
++            NoteSlowFrame(now, std::chrono::duration<double, std::milli>(interval).count(),
++                          std::chrono::duration<double, std::milli>(interval - std::min(wait, interval)).count());
++        }
++        last = now;
++    }
+     if (!LoggingEnabled()) {
+         return;
+     }

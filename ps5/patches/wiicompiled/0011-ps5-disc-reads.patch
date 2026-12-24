@@ -1,0 +1,65 @@
+diff --git a/runtime/include/hle/dvd_contract.h b/runtime/include/hle/dvd_contract.h
+index 730c987..fb62ea7 100644
+--- a/runtime/include/hle/dvd_contract.h
++++ b/runtime/include/hle/dvd_contract.h
+@@ -2,6 +2,12 @@
+ 
+ #include "isa/big_endian.h"
+ 
++#if defined(__PROSPERO__) || defined(MKW_DIRECT_DISC_READS)
++#include <cerrno>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#endif
+ #include <algorithm>
+ #include <cctype>
+ #include <cstddef>
+@@ -353,6 +359,39 @@ inline bool ReadExact(const std::filesystem::path& hostPath,
+                       HostReadFailure& failure) {
+     failure = HostReadFailure::None;
+ 
++#if defined(__PROSPERO__) || defined(MKW_DIRECT_DISC_READS)
++    // PS5MKWii: libc++'s ifstream reads 4 KiB at a time however much is asked for, and each trip costs the console about 80 us:
++    // 4.9 MB took 89 to 133 ms (runs 2026-12-24/01 to 04) with the game waiting. Here the whole range is one read.
++    struct HostFile {
++        int fd;
++        ~HostFile() { if (fd >= 0) ::close(fd); }
++    } const host{::open(hostPath.c_str(), O_RDONLY | O_CLOEXEC)};
++    struct stat about {};
++    if (host.fd < 0 || ::fstat(host.fd, &about) != 0 || S_ISDIR(about.st_mode)) {
++        failure = HostReadFailure::MissingFile;
++        return false;
++    }
++    if (about.st_size < 0 || offset >= static_cast<uint64_t>(about.st_size)) {
++        failure = HostReadFailure::BadOffset;
++        return false;
++    }
++    if (length > static_cast<uint64_t>(about.st_size) - offset) {
++        failure = HostReadFailure::ShortRead;
++        return false;
++    }
++    std::vector<uint8_t> whole(length);
++    for (size_t done = 0; done < whole.size();) {
++        const ssize_t got = ::pread(host.fd, whole.data() + done, whole.size() - done, static_cast<off_t>(offset + done));
++        if (got < 0 && errno == EINTR) continue;
++        if (got <= 0) {
++            failure = HostReadFailure::ShortRead;
++            return false;
++        }
++        done += static_cast<size_t>(got);
++    }
++    destination = std::move(whole);
++    return true;
++#else
+     std::ifstream file(hostPath, std::ios::binary);
+     if (!file.is_open()) {
+         failure = HostReadFailure::MissingFile;
+@@ -392,6 +431,7 @@ inline bool ReadExact(const std::filesystem::path& hostPath,
+ 
+     destination = std::move(staged);
+     return true;
++#endif
+ }
+ 
+ } // namespace DvdReadContract

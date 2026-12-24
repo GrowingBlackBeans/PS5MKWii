@@ -123,7 +123,7 @@ extern "C" WGPUStatus __wrap_wgpuSurfacePresent(WGPUSurface surface)
     {
         std::fprintf(stderr, "[rehearsal] frame %u at %.1f s, %s\n", presents,
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), where().c_str());
-        if (dir)
+        if (dir != nullptr && *dir != '\0')
             save(surface, std::string(dir) + "/frame-" + std::to_string(presents) + ".bmp");
     }
     return __real_wgpuSurfacePresent(surface);
