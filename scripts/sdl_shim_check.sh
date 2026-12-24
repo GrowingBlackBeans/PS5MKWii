@@ -25,10 +25,11 @@ if [[ ! -f $real/libSDL3.a ]]; then
 fi
 
 shim_sources=(/src/ps5/sdl/sdl_core.cpp /src/ps5/sdl/sdl_io.cpp /src/ps5/sdl/sdl_events.cpp
-              /src/ps5/sdl/sdl_video.cpp /src/ps5/sdl/sdl_input.cpp)
+              /src/ps5/sdl/sdl_video.cpp /src/ps5/sdl/sdl_input.cpp
+              /src/ps5/sdl/sdl_gamepad.cpp /src/ps5/sdl/sdl_audio.cpp)
 flags=(-std=c++20 -O1 -Wall -Wextra -Werror -I "$sdl_src/include")
 clang++ "${flags[@]}" /src/tools/sdl-shim-check/main.cpp "$real/libSDL3.a" -lpthread -ldl -lm -o "$out/check-real"
-clang++ "${flags[@]}" /src/tools/sdl-shim-check/main.cpp "${shim_sources[@]}" -lpthread -o "$out/check-shim"
+clang++ "${flags[@]}" /src/tools/sdl-shim-check/main.cpp "${shim_sources[@]}" /src/tools/fake-sce/fake_sce.cpp -lpthread -o "$out/check-shim"
 
 run() { # binary -> output, in a fresh scratch folder, with no SDL settings from the environment
     local d; d=$(mktemp -d)

@@ -15,7 +15,7 @@ native=/cache/build/synthetic-native aurora=/cache/stage/synthetic/aurora-main o
 [[ -f /cache/build/tint-host/src/tint/libtint_api.a ]] || { echo "run scripts/setup_tint.sh host first" >&2; exit 2; }
 mkdir -p "$out"
 # Compiled files are reused while newer than the layer, the shim and this check (Tint's headers make one of them slow).
-newest=$(find /src/ps5/webgpu /src/ps5/sdl /src/ps5/tint_compile.* /src/tools/frame-loop-check /src/spikes/synthetic/frames \
+newest=$(find /src/ps5/webgpu /src/ps5/sdl /src/ps5/tint_compile.* /src/tools/frame-loop-check /src/tools/fake-sce /src/spikes/synthetic/frames \
     /src/scripts/frame_loop_check.sh "$native/WiiCompiled" -type f -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
 stale() { [[ ! -f $2 || $1 -nt $2 ]] || { [[ $1 != */tint_compile.cpp ]] && [[ $newest -nt $2 ]]; }; }
 webgpu=(-I "$native/_deps/dawn_prebuilt-src/include" -I /src/ps5/webgpu/src -I /src/ps5/webgpu/include -I "$aurora/include")
@@ -28,7 +28,7 @@ for s in /src/ps5/webgpu/src/*.cpp /src/tools/frame-loop-check/present_probe.cpp
     stale "$s" "$out/$(basename "$s").o" || continue
     "${cxx[@]}" "${webgpu[@]}" "${tint[@]}" -c "$s" -o "$out/$(basename "$s").o" &
 done
-for s in /src/ps5/sdl/*.cpp /src/tools/frame-loop-check/linux_icon.cpp; do
+for s in /src/ps5/sdl/*.cpp /src/tools/fake-sce/fake_sce.cpp /src/tools/frame-loop-check/linux_icon.cpp; do
     "${cxx[@]}" -I "$native/_deps/sdl-src/include" -c "$s" -o "$out/$(basename "$s").o" &
 done
 "${cxx[@]}" -DAURORA -DTARGET_PC=1 "${webgpu[@]}" -c /src/spikes/synthetic/frames/frame_loop.cpp -o "$out/frame_loop.o" &
@@ -67,11 +67,11 @@ export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_
 export MESA_SHADER_CACHE_DIR=$data/pipeline-cache
 # Twice with the same data folder: a short launch that makes the shaders, then a longer one, which must find them saved.
 # Both are shorter than on the console (540 frames, not 1440). Run this check by itself: software 4K needs every core.
-(cd "$native" && MKW_FRAME_SECTION=20 XDG_DATA_HOME=$data timeout 300 "$out/product") > "$out/cold.log" 2>&1 ||
+(cd "$native" && MKW_FRAME_SECTION=20 XDG_DATA_HOME=$data timeout 120 "$out/product") > "$out/cold.log" 2>&1 ||
     { echo "the first launch failed" >&2; tail -20 "$out/cold.log" >&2; exit 1; }
 grep -E '^\[shaders\]' "$out/cold.log" | sed 's/^/first launch:  /'
 status=0
-(cd "$native" && MKW_FRAME_SECTION=90 XDG_DATA_HOME=$data timeout 900 "$out/product") > "$out/run.log" 2>&1 || status=$?
+(cd "$native" && MKW_FRAME_SECTION=90 XDG_DATA_HOME=$data timeout 120 "$out/product") > "$out/run.log" 2>&1 || status=$?
 grep -E '^\[(frames|shaders)\]|PIXELS|=> 0x' "$out/run.log" || true
 if ((status)); then # name the functions of a crash's call stack
     sed -nE 's/^.*product\((.*)?\+?0x[0-9a-f]+\) ?\[0x[0-9a-f]+\]$/&/p; s/^.*product\(\+(0x[0-9a-f]+)\).*$/\1/p' "$out/run.log" |

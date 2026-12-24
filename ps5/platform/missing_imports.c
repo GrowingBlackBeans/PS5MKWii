@@ -25,11 +25,19 @@
 #include <time.h>
 #include <unistd.h>
 
-/* No symbolic links: a path that exists is not one (EINVAL), one that does not exist is ENOENT, as readlink(2) says. */
+/* No symbolic links: a path that exists is not one (EINVAL), one that does not exist is ENOENT, as readlink(2) says.
+ * But "/proc/self/exe", Linux's way to ask where the program is, gets the console's answer: the app's folder is always
+ * mounted at /app0. WiiCompiled finds the files it ships beside the program with it (dsp_coef.bin, wii_bootstrap), and
+ * the game does not start without them. */
 ssize_t __wrap_readlink(const char *path, char *buffer, size_t size)
 {
-    (void)buffer;
-    (void)size;
+    static const char self[] = "/app0/eboot.bin";
+    if (strcmp(path, "/proc/self/exe") == 0)
+    {
+        const size_t length = size < sizeof(self) - 1 ? size : sizeof(self) - 1; /* cut short, as readlink(2) does */
+        memcpy(buffer, self, length);
+        return (ssize_t)length;
+    }
     struct stat status;
     if (stat(path, &status) != 0)
         return -1; /* stat's errno */

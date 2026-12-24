@@ -41,6 +41,10 @@ int main(int argc, char **argv)
     snprintf(p, sizeof p, "%s/missing/deeper", root); same_readlink(p);
     snprintf(p, sizeof p, "%s/file/below", root); same_readlink(p);
 
+    char self[64] = {0}; /* where the program is, asked Linux's way: on the console always /app0 */
+    CHECK(__wrap_readlink("/proc/self/exe", self, sizeof self) == 15 && strcmp(self, "/app0/eboot.bin") == 0, "readlink /proc/self/exe");
+    CHECK(__wrap_readlink("/proc/self/exe", self, 5) == 5, "readlink /proc/self/exe cut short");
+
     const int fd = open(root, O_RDONLY);
     CHECK(__wrap_isatty(fd) == 0 && errno == ENOTTY, "isatty of a folder");
     CHECK(isatty(fd) == 0, "system isatty of a folder");

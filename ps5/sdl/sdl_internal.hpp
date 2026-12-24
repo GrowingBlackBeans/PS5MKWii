@@ -32,6 +32,10 @@ using Pump = void (*)();
 void add_pump(Pump pump);
 bool push_event(SDL_Event &event);
 
+// Gamepads (sdl_gamepad.cpp): finds the pads already on, and from then on follows them from the event pump.
+void start_gamepads();
+void stop_gamepads();
+
 // Time since the shim started, as SDL_GetTicksNS.
 Uint64 ticks_ns();
 

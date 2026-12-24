@@ -510,9 +510,11 @@ std::mutex g_init_lock;
 SDL_InitFlags g_initialized = 0;
 } // namespace
 
-// Subsystems need no setup here: devices start on first use. The flags are kept so SDL_WasInit-style checks agree.
+// Subsystems need no setup here, but for the gamepads: other devices start on first use. The flags are kept so SDL_WasInit-style checks agree.
 extern "C" bool SDL_InitSubSystem(SDL_InitFlags flags)
 {
+    if (flags & (SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK))
+        start_gamepads();
     std::lock_guard lock(g_init_lock);
     if (flags & (SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_SENSOR | SDL_INIT_AUDIO))
         flags |= SDL_INIT_EVENTS; // as SDL: these bring in the event subsystem
@@ -529,6 +531,8 @@ extern "C" bool SDL_Init(SDL_InitFlags flags)
 
 extern "C" void SDL_QuitSubSystem(SDL_InitFlags flags)
 {
+    if (flags & (SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK))
+        stop_gamepads();
     std::lock_guard lock(g_init_lock);
     g_initialized &= ~flags;
 }
@@ -541,6 +545,7 @@ extern "C" SDL_InitFlags SDL_WasInit(SDL_InitFlags flags)
 
 extern "C" void SDL_Quit(void)
 {
+    stop_gamepads();
     std::lock_guard lock(g_init_lock);
     g_initialized = 0;
 }
