@@ -14,11 +14,17 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 
+/* Retro Rewind keeps its own, so neither game touches the other's settings and logs (apps/retro-rewind/prebuild.sh). */
+#ifndef PS5MKWII_DATA_HOME
+#define PS5MKWII_DATA_HOME "/data/ps5mkwii"
+#endif
+
 /* Priority 102: right after the CPU check (101), before every C++ static initialiser. At the default priority it ran
  * 68th of 71, after the runtime's statics had already loaded the config through the fallback (run 2026-12-21/03). */
 __attribute__((constructor(102))) static void ps5mkwii_data_home(void)
 {
-    static const char kDataHome[] = "/data/ps5mkwii";
+    static const char kDataHome[] = PS5MKWII_DATA_HOME;
+    mkdir("/data/ps5mkwii", 0777);
     mkdir(kDataHome, 0777); /* already there after the first launch */
     setenv("XDG_DATA_HOME", kDataHome, 0);
     setenv("MESA_SHADER_CACHE_DIR", "/data/ps5mkwii/pipeline-cache", 0);

@@ -1,6 +1,6 @@
 """Compile WiiCompiled's product for the PS5 from its CMake description, and report what does not compile.
 
-    python3 -I scripts/ps5_product_build.py <cmake build dir> <work dir> <PS5_Vulkan checkout> <payload sdk root>
+    python3 -I scripts/ps5_product_build.py <cmake build dir> <work dir> <PS5_Vulkan checkout> <payload sdk root> [target]
 
 The build dir is WiiCompiled's runtime configured for the product with ps5/cmake/ps5-as-linux.cmake and a file-API
 codemodel query (scripts/synthetic_recompile.sh). Every source of the WiiCompiled executable and of every library
@@ -32,7 +32,7 @@ def first_error(text):
     return (text.strip().splitlines() or ["unknown error"])[-1][:240]
 
 
-def main(build, work, pv, sdk_root):
+def main(build, work, pv, sdk_root, target="WiiCompiled"):
     reply = os.path.join(build, ".cmake", "api", "v1", "reply")
     index = load(reply, sorted(n for n in os.listdir(reply) if n.startswith("index-"))[-1])
     codemodel = load(reply, index["reply"]["codemodel-v2"]["jsonFile"])
@@ -40,13 +40,19 @@ def main(build, work, pv, sdk_root):
     by_name = {t["name"]: t for t in targets.values()}
     source_root, build_root = codemodel["paths"]["source"], codemodel["paths"]["build"]
 
-    order, stack = [], [by_name["WiiCompiled"]["id"]]
+    order, stack = [], [by_name[target]["id"]]
     while stack:
         t = targets.get(stack.pop())
         if t is None or t["name"] in order:
             continue
         order.append(t["name"])
         stack += [d["id"] for d in t.get("dependencies", [])]
+
+    # A dependency is not always part of the program: Retro Rewind waits for WiiCompiled's precompiled header, which would bring the
+    # base game's own versions of 1,600 functions. An object library belongs when its objects are among the target's sources.
+    inside = {part[:-4] for s in by_name[target]["sources"] for part in s["path"].split("/") if part.endswith(".dir")}
+    order = [n for n in order if n == target or by_name[n]["type"] not in ("OBJECT_LIBRARY", "EXECUTABLE")
+             or (by_name[n]["type"] == "OBJECT_LIBRARY" and n in inside)]
 
     # Generator steps the product needs (libpng's pnglibconf.h, ...): CMake's own UTILITY targets, run by its ninja.
     utilities = [n for n in order if by_name[n]["type"] == "UTILITY"]
@@ -153,7 +159,7 @@ def main(build, work, pv, sdk_root):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         print(__doc__, file=sys.stderr)
         sys.exit(2)
     sys.exit(main(*sys.argv[1:]))

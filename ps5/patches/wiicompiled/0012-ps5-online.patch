@@ -1,0 +1,62 @@
+diff --git a/runtime/src/hle/net/network_core.cpp b/runtime/src/hle/net/network_core.cpp
+index f17d597..00708ae 100644
+--- a/runtime/src/hle/net/network_core.cpp
++++ b/runtime/src/hle/net/network_core.cpp
+@@ -383,6 +383,8 @@ bool SetNonBlocking(NativeSocket socket, bool enabled) {
+ #ifdef _WIN32
+     u_long mode = enabled ? 1 : 0;
+     return ioctlsocket(socket, FIONBIO, &mode) == 0;
++#elif defined(__PROSPERO__)
++    return ps5mkwii_set_nonblocking(socket, enabled) == 0;
+ #else
+     int flags = fcntl(socket, F_GETFL, 0);
+     if (flags >= 0) {
+diff --git a/runtime/src/hle/net/network_internal.h b/runtime/src/hle/net/network_internal.h
+index 1f5f708..ab7eaff 100644
+--- a/runtime/src/hle/net/network_internal.h
++++ b/runtime/src/hle/net/network_internal.h
+@@ -59,6 +59,15 @@
+ #include <unistd.h>
+ #endif
+ 
++#if defined(__PROSPERO__)
++// PS5MKWii: the console answers name lookups and non-blocking sockets its own way (ps5/platform/net_compat.c).
++extern "C" int ps5mkwii_getaddrinfo(const char* node, const char* service, const addrinfo* hints, addrinfo** result);
++extern "C" void ps5mkwii_freeaddrinfo(addrinfo* info);
++extern "C" int ps5mkwii_set_nonblocking(int fd, int enabled);
++#define getaddrinfo ps5mkwii_getaddrinfo
++#define freeaddrinfo ps5mkwii_freeaddrinfo
++#endif
++
+ namespace NetworkHle {
+ 
+ enum class DeviceKind {
+diff --git a/runtime/src/hle/os/os_report.cpp b/runtime/src/hle/os/os_report.cpp
+index 52c9747..caa3ffa 100644
+--- a/runtime/src/hle/os/os_report.cpp
++++ b/runtime/src/hle/os/os_report.cpp
+@@ -12,6 +12,7 @@
+ #include "hle/guest_printf.h"
+ #include "ppc_runtime.h"
+ #include "system_bridge.h"
++#include "runtime_product.h"
+ 
+ // Thread-local cache used to store host-side copies of guest strings so we can
+ // safely return const char* pointers that remain valid for the duration of a
+@@ -108,6 +109,16 @@ static void HLE_LogOSReport(CpuContext* cpu, const char* fmt)
+     if (buffer.find("LinkList.h:573 Panic:") != std::string::npos)
+         g_layoutPanicControl = SystemBridge::LayoutPanicControl(cpu);
+ 
++#if defined(__PROSPERO__) || defined(MKW_NO_ONLINE_REPORTS)
++    // PS5MKWii: online, the game's own messages can name players (their ids, friend codes), and nothing that does is ever logged.
++    // Retro Rewind's are therefore left out whole; the runtime still reports what failed.
++    if (RuntimeProduct::IsRetroRewind()) {
++        static const bool said = (std::cout << "[OSReport] Retro Rewind: the game's own messages are not logged" << std::endl, true);
++        (void)said;
++        return;
++    }
++#endif
++
+     // nw4r warnings arrive as "<file>:<line> Warning:" plus a bare newline, so
+     // consecutive identical messages never land back to back. Blank lines are
+     // transparent to the repeat tracker so the pair still collapses.

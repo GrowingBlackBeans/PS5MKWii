@@ -8,7 +8,7 @@ sdk=/cache/deps/PS5_Vulkan/.deps/native/ps5-payload-sdk
 [[ -f $sdk/toolchain/prospero.cmake ]] || { echo "run scripts/setup_vulkan.sh first" >&2; exit 2; }
 # How the game spends its time (scripts/game_profile.sh), for the compiler; without it, upstream's profile, if ours can read it.
 profile=/cache/build/game-profile/translated.profdata
-[[ $ws == /cache/stage/game && -f $profile ]] || profile=
+[[ $ws != */synthetic* && -f $profile ]] || profile=
 rm -rf "$cfg"; mkdir -p "$cfg/.cmake/api/v1/query"
 touch "$cfg/.cmake/api/v1/query/codemodel-v2"
 cmake -S "$ws/runtime" -B "$cfg" -G Ninja -DCMAKE_BUILD_TYPE=Release \

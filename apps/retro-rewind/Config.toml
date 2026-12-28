@@ -1,0 +1,20 @@
+# PS5MKWii: WiiCompiled's settings for Retro Rewind on the console, copied to /data/ps5mkwii/retro/WiiCompiled/Config.toml.
+# Anything not set here keeps WiiCompiled's default; the game's settings menu may rewrite this file.
+
+[video]
+widescreen = true
+# How large the game's picture is drawn, in times the Wii's own size, before it fills the 4K screen: 1, 1.5, 2, 3, 4, 6 or 8.
+resolution_multiplier = 4.0
+show_fps = true
+
+[network]
+# Online play, on Retro Rewind's own servers. false keeps the game offline.
+enabled = true
+
+[discord]
+enabled = false
+
+[paths]
+# The extracted disc, shared with the base game, and Retro Rewind's own files.
+dvd_root = "/data/ps5mkwii/game"
+retro_rewind_root = "/data/ps5mkwii/retro/RetroRewind6"

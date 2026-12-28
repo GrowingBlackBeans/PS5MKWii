@@ -1,0 +1,13 @@
+# Variables both the app and the game define (inline in WiiCompiled's headers). The app's are the ones both must use: linked so
+# that game.elf asks for them by name (scripts/module_link.sh), which the loader answers with the app's.
+_ZN26TranslatedFunctionRegistry11directBase_E
+_ZN26TranslatedFunctionRegistry11directSpan_E
+_ZN26TranslatedFunctionRegistry12directSlots_E
+_ZN26TranslatedFunctionRegistry13directAnchor_E
+_ZN26TranslatedFunctionRegistry16lookupPublished_E
+_ZN26TranslatedFunctionRegistry17rawDispatchTable_E
+__emutls_v._ZN9RecompMod35g_currentTranslatedExecutionAddressE
+__emutls_v.g_currentCpuContext
+__emutls_v.g_indirectResolvedDispatchMemo
+__emutls_v.g_mkwHostNiActive
+__emutls_v.g_mkwNiFlushThreshold

@@ -2,7 +2,32 @@
 # unmodified for the PS5 (scripts/ps5_product_build.py), with our replacements for what the PS5 lacks. Shared by the
 # made-up game (spikes/synthetic) and the real one (apps/mkwii). Needs $cfg: the runtime configured for the PS5
 # (scripts/configure_product_ps5.sh).
-mapfile -t product_inputs < <(python3 -I /src/scripts/ps5_product_build.py "$cfg" "$work" "$pv" "$sdk_root")
+mapfile -t product_inputs < <(python3 -I /src/scripts/ps5_product_build.py "$cfg" "$work" "$pv" "$sdk_root" "${product_target:-WiiCompiled}")
+((${#product_inputs[@]})) || { echo "WiiCompiled's product did not compile: no objects to link" >&2; exit 1; }
+# product_split=1 (apps/ps5mkwii): the app without the game, which can be shared, and the game as game.elf beside it (ps5/module).
+if [[ ${product_split:-0} == 1 ]]; then
+    game_inputs=() app_inputs=()
+    for f in "${product_inputs[@]}"; do
+        case $(basename "$f") in
+            mkw_base_registration.*|mkw_base_sensitive.*|mkw_retro_*|mkw_game_data.*|libmkw_base_shared.a) game_inputs+=("$f") ;;
+            *_product.cpp.o) ;; # ps5/module/product.cpp answers from the game instead
+            *) app_inputs+=("$f") ;;
+        esac
+    done
+    product_inputs=("${app_inputs[@]}")
+    module_flags=(-std=c++20 -O2 -Wall -Wextra -fPIC -fexceptions -I /src/ps5/module -I "$product_ws/runtime/include"
+        "-DPS5MKWII_BUILD_ID=\"$(/src/scripts/module_build_id.sh "$product_ws")\"")
+    cc "${module_flags[@]}" -DPS5MKWII_RETRO="$([[ ${product_target:-WiiCompiled} == RetroRewind ]] && echo 1 || echo 0)" \
+        -c /src/ps5/module/game_info.cpp -o "$work/obj/game_info.o"
+    /src/scripts/module_link.sh "$work/game.elf" "$work/obj/game_info.o" "${game_inputs[@]}"
+    for m in game_module game_host product; do
+        cc "${module_flags[@]}" -c "/src/ps5/module/$m.cpp" -o "$work/obj/module_$m.o"
+        objects+=("$work/obj/module_$m.o")
+    done
+    python3 -I /src/scripts/module_exports.py /src/ps5/module/imports.txt "$work/gen/module_exports.S"
+    cc -c "$work/gen/module_exports.S" -o "$work/obj/module_exports.o"
+    objects+=("$work/obj/module_exports.o")
+fi
 objects+=("${product_inputs[@]}")
 # The PS5 SDL shim (ps5/sdl), in place of SDL3, against the same SDL headers the product compiles with.
 sdl_include=$cfg/_deps/sdl-src/include
@@ -55,7 +80,8 @@ LINK_EXTRA="${LINK_EXTRA:-} --wrap=lstat --wrap=link --wrap=symlink --wrap=realp
 platform_objects=()
 for src in /src/ps5/platform/*.c "${product_setup[@]}"; do
     o=$work/obj/ps5_platform_$(basename "$src").o
-    cc -std=c11 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -c "$src" -o "$o"
+    cc -std=c11 -O2 -Wall -Wextra -ffunction-sections -fdata-sections ${product_data_home:+-DPS5MKWII_DATA_HOME="\"$product_data_home\""} \
+        -c "$src" -o "$o"
     platform_objects+=("$o")
 done
 rm -f "$work/obj/libps5mkwii_platform.a"

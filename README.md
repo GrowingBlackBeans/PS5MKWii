@@ -25,7 +25,7 @@ Tested on a base PS5 with firmware 13.60, using the US disc (RMCE01).
 | Menus | ✅ about 60 fps, with short pauses as a screen loads |
 | Texture packs made for Dolphin | ✅ one full pack tried: see [how to add one](docs/TEXTURES.md) |
 | European (RMCP01) and Japanese (RMCJ01) discs | 🟡 supported by WiiCompiled; not yet tried here |
-| Online play, Retro Rewind | ❌ planned for later |
+| Retro Rewind and online play | 🟡 builds, and races offline in the desktop test; not yet tried on a PS5: see [how](docs/ONLINE.md) |
 
 ## What you need
 
@@ -176,6 +176,8 @@ flowchart LR
   on Vulkan, using mihawk-99's PS5 version of Mesa's RADV driver.
 - **Sound and controllers:** `ps5/sdl/` stands in for SDL3 on the PS5's own libraries.
 - **Everything else:** `ps5/platform/` covers what the console lacks, and `ps5/patches/` holds our few changes to WiiCompiled.
+- **An app without the game:** `ps5/module/` can keep the game's code in a file of its own, `game.elf`. That is how a ready-made app could be
+  shared one day, with each player building only `game.elf` from their own disc. Not yet tried on a PS5.
 
 Most of it can be tested without a console. `scripts/game_rehearsal.sh` runs the real game on your computer with stand-in PS5
 controllers and sound, and the checks in `scripts/*_check.sh` cover each layer.
