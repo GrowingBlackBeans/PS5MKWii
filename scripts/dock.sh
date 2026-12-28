@@ -3,6 +3,7 @@
 #   scripts/dock.sh <command...>        e.g. scripts/dock.sh scripts/build_app.sh hello
 # The repo is mounted at /src; the named volume ps5mkwii-cache (SDK, ccache, staged builds) at /cache.
 # PS5MKWII_GAME_DIR=<the player's extracted disc> adds that folder at /game, read-only (scripts/game_translate.sh).
+# PS5MKWII_TEXTURES_DIR=<a Dolphin texture pack> adds that folder at /textures, read-only (scripts/game_rehearsal.sh).
 set -euo pipefail
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 image=ps5mkwii-build
@@ -16,5 +17,9 @@ game=()
 if [[ -n ${PS5MKWII_GAME_DIR:-} ]]; then
     [[ -f $PS5MKWII_GAME_DIR/sys/main.dol ]] || { echo "no sys/main.dol in PS5MKWII_GAME_DIR" >&2; exit 2; }
     game=(-v "$(cd -- "$PS5MKWII_GAME_DIR" && pwd)":/game:ro)
+fi
+if [[ -n ${PS5MKWII_TEXTURES_DIR:-} ]]; then
+    [[ -d $PS5MKWII_TEXTURES_DIR ]] || { echo "PS5MKWII_TEXTURES_DIR is not a folder" >&2; exit 2; }
+    game+=(-v "$(cd -- "$PS5MKWII_TEXTURES_DIR" && pwd)":/textures:ro)
 fi
 exec docker run --rm "${tty[@]}" ${game[@]+"${game[@]}"} -v "$repo":/src -v ps5mkwii-cache:/cache -w /src "$image:$hash" bash -lc "$*"

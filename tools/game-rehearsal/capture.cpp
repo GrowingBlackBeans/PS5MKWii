@@ -7,6 +7,7 @@
  * --wrap=aurora_initialize: allows a software GPU, the only one here.
  * --wrap=ps5wgpu_display_mode: a small display (1280x720), because software rendering is slow;
  *   MKW_CAPTURE_4K=1 asks for the console's 3840x2160.
+ * --wrap=wgpuDeviceCreateTexture: logs each texture that comes from a texture pack, with its size and mip levels.
  */
 #include "guest_abi/guest_region.h"
 #include "internal.hpp"
@@ -22,6 +23,7 @@
 #include <vector>
 
 extern "C" WGPUStatus __real_wgpuSurfacePresent(WGPUSurface surface);
+extern "C" WGPUTexture __real_wgpuDeviceCreateTexture(WGPUDevice device, const WGPUTextureDescriptor *descriptor);
 extern "C" AuroraInfo __real_aurora_initialize(int argc, char *argv[], const AuroraConfig *config);
 
 extern "C" bool __wrap_ps5wgpu_display_mode(uint32_t *width, uint32_t *height, uint32_t *refresh_millihertz)
@@ -29,6 +31,16 @@ extern "C" bool __wrap_ps5wgpu_display_mode(uint32_t *width, uint32_t *height, u
     static const bool tv = std::getenv("MKW_CAPTURE_4K") != nullptr; // the console's own mode
     *width = tv ? 3840 : 1280, *height = tv ? 2160 : 720, *refresh_millihertz = 59940;
     return true;
+}
+
+extern "C" WGPUTexture __wrap_wgpuDeviceCreateTexture(WGPUDevice device, const WGPUTextureDescriptor *descriptor)
+{
+    const WGPUStringView label = descriptor->label;
+    const std::string name = label.data == nullptr ? "" : label.length == WGPU_STRLEN ? label.data : std::string(label.data, label.length);
+    if (name.starts_with("TextureReplacement "))
+        std::fprintf(stderr, "[texture] %s %ux%u, %u levels\n", name.c_str() + 19, descriptor->size.width, descriptor->size.height,
+                     descriptor->mipLevelCount);
+    return __real_wgpuDeviceCreateTexture(device, descriptor);
 }
 
 extern "C" AuroraInfo __wrap_aurora_initialize(int argc, char *argv[], const AuroraConfig *config)

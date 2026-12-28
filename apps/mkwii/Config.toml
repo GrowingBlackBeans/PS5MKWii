@@ -3,7 +3,8 @@
 
 [video]
 widescreen = true
-resolution_multiplier = 1.0
+# How large the game's picture is drawn, in times the Wii's own size, before it fills the 4K screen: 1, 1.5, 2, 3, 4, 6 or 8.
+resolution_multiplier = 4.0
 show_fps = true
 
 [network]

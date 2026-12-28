@@ -17,12 +17,13 @@ Tested on a base PS5 with firmware 13.60, using the US disc (RMCE01).
 
 | | Status |
 |---|---|
-| Single-player races | ✅ about 60 fps, output at 4K |
-| 2-player split-screen | ✅ played on the console |
+| Single-player races | ✅ about 60 fps, drawn at four times the Wii's resolution for a 4K screen |
+| 2-player split-screen | ✅ played on the console, at the Wii's own resolution; 🟡 not yet tried at four times |
 | 3 and 4 players | 🟡 works in the desktop test; not yet tried on a PS5 |
 | Sound | ✅ |
 | DualSense | ✅ buttons and sticks; 🟡 rumble and motion not yet confirmed |
-| Menus | 🟡 the film clips slowed some screens to about 26 fps; fixed with WiiCompiled 0.9.14, not yet tried on a PS5 |
+| Menus | ✅ about 60 fps, with short pauses as a screen loads |
+| Texture packs made for Dolphin | ✅ one full pack tried: see [how to add one](docs/TEXTURES.md) |
 | European (RMCP01) and Japanese (RMCJ01) discs | 🟡 supported by WiiCompiled; not yet tried here |
 | Online play, Retro Rewind | ❌ planned for later |
 
@@ -113,6 +114,13 @@ Then repeat step 5.
 3. Start **PS5MKWii** from the home screen. The first start takes longest, while it prepares the graphics.
 
 To update later, replace only the `PPSA98637` folder. Your save and settings are in `/data/ps5mkwii/WiiCompiled/`.
+
+### Picture and textures
+
+`resolution_multiplier` in `/data/ps5mkwii/WiiCompiled/Config.toml` sets how large the game's picture is drawn. It is `4.0`; lower it to `3.0` or `2.0`
+if races slow down. **Installed before this became the default?** Your file still says `1.0`, or `1`: change it to `4.0` for a much sharper picture.
+
+The game can also use high-resolution texture packs made for the Dolphin emulator: see [how to add one](docs/TEXTURES.md).
 
 ### Controls
 

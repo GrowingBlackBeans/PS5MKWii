@@ -40,6 +40,8 @@ These cost the most time to find, and may save someone else some.
   0.1 s, with the game waiting (patch 0011).
 - **Film clips.** The Wii's video decoder is heavy work for one thread: it held the selection menus at 26 fps on the console. WiiCompiled
   0.9.14 decodes on a thread of its own.
+- **Resolution.** The game's picture is drawn at the Wii's size times `resolution_multiplier`, then scaled to the 4K screen. The console holds 60 fps
+  in races at four times. WiiCompiled can also load [texture packs](TEXTURES.md).
 - **Compiler profile.** WiiCompiled ships one made with a newer clang than ours can read, and quietly builds without it.
   `scripts/game_profile.sh` records our own.
 
